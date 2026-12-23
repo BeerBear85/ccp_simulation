@@ -58,7 +58,7 @@ body.arcade-on .view { flex: 1; border-radius: 0; min-height: 0; }
 .arc-pads button { width: var(--pad); height: var(--pad); padding: 0; font-size: 28px; font-weight: 800; line-height: 1; }
 .arc-pads .left { left: 0; } .arc-pads .right { right: 0; }
 .arc-pads .jump { right: calc(var(--pad) * .82); bottom: calc(var(--pad) * 1.02); width: min(94px, 23vw); height: min(94px, 23vw); font-size: 20px; border-color: var(--lime); }
-.arc-stick { --s: min(124px, 31.5vw); left: calc(var(--pad) * .82); bottom: calc(var(--pad) * .98); width: var(--s); height: var(--s); }
+.arc-stick { pointer-events: auto; --s: min(124px, 31.5vw); left: calc(var(--pad) * .82); bottom: calc(var(--pad) * .98); width: var(--s); height: var(--s); }
 .arc-stick b { position: absolute; font-size: 10px; font-weight: 800; letter-spacing: .02em; color: #ffffffd0; line-height: 1; }
 .arc-stick .t { top: 9px; left: 50%; transform: translateX(-50%); } .arc-stick .b { bottom: 9px; left: 50%; transform: translateX(-50%); } .arc-stick .l { left: 5px; top: 50%; transform: translateY(-50%); } .arc-stick .r { right: 4px; top: 50%; transform: translateY(-50%); }
 .arc-stick i { position: absolute; left: 50%; top: 50%; width: 34%; height: 34%; margin: -17% 0 0 -17%; border-radius: 50%; background: #ffffffd9; box-shadow: 0 2px 8px #0008; transition: transform .08s; }

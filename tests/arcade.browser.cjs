@@ -69,6 +69,13 @@ const base = process.env.CCP_BASE_URL || 'http://127.0.0.1:8765', vendor = proce
   const stick = (type, x, y) => page.evaluate(([type, x, y]) => { const s = document.querySelector('#arcStick'), r = s.getBoundingClientRect(); s.dispatchEvent(new PointerEvent(type, { pointerId: 9, pointerType: 'touch', bubbles: true, clientX: r.left + r.width * (0.5 + 0.4 * x), clientY: r.top + r.height * (0.5 - 0.4 * y) })); }, [type, x, y]);
   await stick('pointerdown', 0, -1); await until(page, 's.grabIn === -1'); await stick('pointermove', 0, 1); await until(page, 's.grabIn === 1'); await stick('pointermove', 0.8, 0.02); await until(page, 's.grabIn === (s.switchStance ? 2 : 3)');
   await stick('pointermove', 0, 0); await until(page, 's.grabIn === 0'); await stick('pointermove', 0, -1); await until(page, 's.grabIn === -1'); await stick('pointerup', 0, -1); await until(page, 's.grabIn === 0');
+  // The same with a real finger, which the browser itself sends to whatever lies under it (24 Dec 2026: the layer over the game let touches through to the canvas, and only the synthetic events above reached the stick)
+  { const cdp = await page.context().newCDPSession(page), r = await page.locator('#arcStick').boundingBox(), x = r.x + r.width / 2, y = r.y + r.height / 2, finger = (type, fx, fy) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: fx, y: fy, id: 1 }] });
+    await page.evaluate(() => { __ccpDebug.sim.obstaclesOn = false; }); await until(page, '!s._onRail');       // on a rail the stick is for boardslides
+    await finger('touchStart', x, y); await finger('touchMove', x, y - r.height * 0.4); await until(page, 's.grabIn === 1');
+    assert.match(await page.evaluate(() => document.getElementById('arcKnob').style.transform), /-\d+%\)/, 'the knob follows the finger'); assert.equal(await page.locator('#arcStickName').textContent(), 'Nose');
+    await finger('touchMove', x, y + r.height * 0.4); await until(page, 's.grabIn === -1'); await finger('touchEnd'); await until(page, 's.grabIn === 0');
+    for (const q of ['[data-act="left"]', '[data-act="right"]', '.arc-pads .jump', '#arcStick', '#arcPause']) assert.ok(await page.evaluate(q => { const e = document.querySelector(q), b = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }, q), q + ' can be touched'); }
   await browser.close();
   assert.deepEqual(errors, []);
   console.log('PASS: arcade start, keyboard, touch, pause, result card and return to the realistic simulator.');

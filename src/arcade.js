@@ -16,8 +16,8 @@ const CCP_ARCADE = (() => {
   const RUN = { respawnAfter: 1.5, afterLap: 32, maxLaps: 10 };          // s, m past the start line after the last lap (12 until 23 Dec 2026)
   // Warning before a wheel: from `from` m before it, when he is heading for more than `wide` m outside the cable there
   // (more than `far`: he must also cut back, and is told from `early` m when he already is that far out)
-  // Less than `inside` m outside the cable the rope goes slack, he loses speed and it snaps tight; about 4–10 m outside is the smooth way round
-  const CORNER = { from: 18, early: 32, wide: 6, far: 10, inside: 3, outBy: 10 };
+  // Less than `inside` m outside the cable at the wheel he holds worse and worse (LINE_OK in physics.js); about 5–11 m outside is the right way round
+  const CORNER = { from: 18, early: 32, wide: 6, far: 10, inside: 5, outBy: 10 };
   const kmh = v => Math.round(v * 3.6);
 
   /* Trick stick: x to the right, y forward (both −1 … 1), seen from behind the rider. The hand goes where the stick points: forward = nose,
