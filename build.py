@@ -4,15 +4,17 @@ import os
 root=os.path.dirname(os.path.abspath(__file__))
 t=open(os.path.join(root,'src','template.html'), encoding='utf-8').read(); p=open(os.path.join(root,'src','physics.js'), encoding='utf-8').read()
 import base64
-vest=base64.b64encode(open(os.path.join(root,'src','vest_texture.jpg'),'rb').read()).decode('ascii')
-face=base64.b64encode(open(os.path.join(root,'src','face_texture.jpg'),'rb').read()).decode('ascii')
+b64=lambda name: base64.b64encode(open(os.path.join(root,'src',name),'rb').read()).decode('ascii')
 area=open(os.path.join(root,'src','start_area.js'), encoding='utf-8').read()
 surroundings=open(os.path.join(root,'src','surroundings.js'), encoding='utf-8').read()
 operator=open(os.path.join(root,'src','operator.js'), encoding='utf-8').read()
 operator_css=open(os.path.join(root,'src','operator.css'), encoding='utf-8').read()
-frag=t.replace('/*__PHYSICS__*/',p).replace('/*__START_AREA__*/',area).replace('/*__VEST_TEX__*/','data:image/jpeg;base64,'+vest).replace('/*__FACE_TEX__*/','data:image/jpeg;base64,'+face)
+frag=t.replace('/*__PHYSICS__*/',p).replace('/*__START_AREA__*/',area)
 frag=frag.replace('/*__OPERATOR__*/',operator).replace('/*__OPERATOR_CSS__*/',operator_css)
 frag=frag.replace('/*__ARCADE__*/',open(os.path.join(root,'src','arcade.js'), encoding='utf-8').read()).replace('/*__ARCADE_CSS__*/',open(os.path.join(root,'src','arcade.css'), encoding='utf-8').read())
+# The rider: movement layer plus the body and textures baked by tools/build_rider.py
+img=lambda name: "'data:image/webp;base64,"+b64(name)+"'"
+frag=frag.replace('/*__RIDER__*/',"const RIDER_BIN='"+b64('rider.bin')+"', RIDER_IMG={color:"+img('rider_color.webp')+",normal:"+img('rider_normal.webp')+",rough:"+img('rider_rough.webp')+"};\n"+open(os.path.join(root,'src','rider.js'), encoding='utf-8').read())
 frag=frag.replace('/*__SURROUNDINGS__*/',surroundings)
 frag=frag.replace('/*__DRONE__*/',open(os.path.join(root,'src','drone.js'), encoding='utf-8').read())
 frag=frag.replace('/*__FIXED_CAMERAS__*/',open(os.path.join(root,'src','fixed_cameras.js'), encoding='utf-8').read())

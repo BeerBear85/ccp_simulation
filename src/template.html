@@ -541,6 +541,9 @@
 /*__ARCADE__*/
 </script>
 <script>
+/*__RIDER__*/
+</script>
+<script>
 (() => {
   'use strict';
   THREE.ColorManagement.legacyMode = false;   // hex colours are sRGB; all lighting is computed in linear light (r147 name of this switch)
@@ -1018,22 +1021,13 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   }
   function placeTube(mesh, a, b, r) { _d.copy(b).sub(a); const L = _d.length(); mesh.position.copy(a); mesh.quaternion.setFromUnitVectors(_up, _d.normalize()); mesh.scale.set(r, Math.max(L, 1e-3), r); }
 
-  // Rider: gruppe (yaw) -> boardG (edge/læn om længdeaksen) -> board + krop
-  // Lokale akser i boardG: +x = næse (kørselsretning), +y = kropsakse (op), +z = højre side af boardet.
-  // Goofy: højre fod forrest, rideren vender mod boardets venstre side (−z = toeside).
-  const rider = new THREE.Group(); scene.add(rider);
-  const boardG = new THREE.Group(); rider.add(boardG);
-  const boardOnly = new THREE.Group(); boardG.add(boardOnly);   // boardet kan kantes i forhold til kroppen (ankler)
+  // Rider: heading (rider) → lean (rollG) → off-axis tilt in a spin (styleG) → rider space (natG: x = his left, y up, z = chest; src/rider.js)
+  // → his body and the board. He is goofy: the right foot, −x in rider space, is in front unless he rides switch.
+  const rider = new THREE.Group(), rollG = new THREE.Group(), styleG = new THREE.Group(), natG = new THREE.Group(), boardG = new THREE.Group();
+  scene.add(rider); rider.add(rollG); rollG.add(styleG); styleG.add(natG); natG.add(boardG);
+  const boardOnly = new THREE.Group(); boardOnly.rotation.y = Math.PI; boardG.add(boardOnly);   // the board is drawn with its nose along +x
+  const riderModel = CCP_RIDER.createRider(THREE, RIDER_BIN, RIDER_IMG); natG.add(riderModel.root);
   const M = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.75, metalness: 0.05 });
-  const suit = M(0x1b1f23), suit2 = M(0x2b3238), skin = M(0xd9a88a), bootStrapM = M(0xf08a5d);
-  // Helmet: Mystic Vandal Pro, red (skate-style shell, no visor, removable ear pads). Matte finish.
-  const helmM = new THREE.MeshStandardMaterial({ color: 0xc4161c, roughness: 0.55, metalness: 0.05 });
-  // Vest: the user's Follow impact vest (sticker-collage print). Texture = photo of the vest back (src/vest_texture.jpg,
-  // inlined by build.py), wrapped twice around the trunk so front and back each show the print centred.
-  const vestTex = new THREE.TextureLoader().load('/*__VEST_TEX__*/');
-  vestTex.encoding = THREE.sRGBEncoding; vestTex.wrapS = THREE.RepeatWrapping; vestTex.repeat.set(2, 1); vestTex.offset.set(0.5, 0); vestTex.anisotropy = 4;
-  const vestM = new THREE.MeshStandardMaterial({ map: vestTex, roughness: 0.8, metalness: 0.0 });
-  const vestTrim = M(0x121416);   // black binding, collar and panel seams
   // Board: the user's Good Boards Mentor 143 (black top and base, satin finish) with a white "GOOD" sticker on the front half.
   // Planform: traced from the manufacturer's product photo (goodboards.eu, Mentor_1.png: top and base side by side,
   // 929 px long, 278 px max width → width/length 0.299, i.e. 42.8 cm at 143 cm). Blunt, squared-off tips with tight
@@ -1043,7 +1037,6 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   // position and depth assumed). No fins: the manufacturer lists none for the Mentor.
   const boardTop = new THREE.MeshStandardMaterial({ color: 0x141517, roughness: 0.45, metalness: 0.05, side: THREE.DoubleSide });
   const boardBot = new THREE.MeshStandardMaterial({ color: 0x101113, roughness: 0.5, metalness: 0.05, side: THREE.DoubleSide });
-  const bindM = M(0x111416), handleM = M(0x2a2f33);
   const BL = PHYS.BOARD_LEN, BW = 0.428, RK = PHYS.ROCKER_H;
   // [distance from the tip / length, width / max width], averaged over both tips of the traced photo
   const MENTOR_W = [[0, 0.20], [0.003, 0.42], [0.0065, 0.47], [0.010, 0.51], [0.013, 0.555], [0.017, 0.60], [0.020, 0.64], [0.024, 0.675],
@@ -1070,7 +1063,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   const baseY = (s, a) => rockY(s) + 0.003 * Math.max(0, (Math.abs(a) - 0.85) / 0.15) ** 2 + channel(s, a);   // rail bevel
   const deckY = (s, a) => rockY(s) + boardThick(s, a);
   {
-    const NS = 181, K = 41, pos = [], idx = [], nSt = 2 * K;
+    const NS = 91, K = 21, pos = [], idx = [], nSt = 2 * K;
     for (let i = 0; i < NS; i++) {
       const s = -0.5 * BL * Math.cos(Math.PI * i / (NS - 1)), hw = boardHalfW(s);   // stations denser at the tips
       for (let j = 0; j < K; j++) { const a = -Math.cos(Math.PI * j / (K - 1)); pos.push(s, deckY(s, a), a * hw); }
@@ -1106,225 +1099,39 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); pg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); pg.setIndex(idx); pg.computeVertexNormals();
     deckDecalG.add(new THREE.Mesh(pg, new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.6, metalness: 0.0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 })));
   }
-  // ---------- Human model ----------
-  // bodyG/bootsG turn 180° when the rider lands switch (the physics flips the twin-tip board's frame instead)
-  const bodyG = new THREE.Group(); boardG.add(bodyG); const bootsG = new THREE.Group(); boardOnly.add(bootsG);
-  // Proportions from de Leva (1996), scaled to a 1.80 m rider: thigh 0.437, shank 0.449, upper arm 0.291, forearm 0.278 m.
-  // Limbs are lathed muscle profiles between joints; the trunk, pelvis and head are shaped meshes with their own frames.
-  const up = new THREE.Vector3(0, 1, 0);
-  const V = (x, y, z) => new THREE.Vector3(x, y, z);
-  const neo = M(0x16191c), neoPanel = M(0x2f5d73), shortsM = M(0x3a4f63), gloveM = M(0x0f1113), kneePadM = M(0x23282d);
-  const hairM = M(0x8a6848), strapM = M(0x111416), buckleM = M(0xc9ccce);
-  const skinM = new THREE.MeshStandardMaterial({ color: 0xcc8678, roughness: 0.6, metalness: 0.0 });
-  function limb(profile, mat, sx = 1, sz = 1) {   // lathed limb, length 1 along +y; profile = [radius, t] from the proximal joint
-    const g = new THREE.LatheGeometry(profile.map(([r, t]) => new THREE.Vector2(r, t)), 18); g.scale(sx, 1, sz);
-    const m = new THREE.Mesh(g, mat); bodyG.add(m); return m;
+  // Handle: bar with foam grips and end caps, and the bridle: two short ropes from its ends to a float where the line begins
+  const handleG = new THREE.Group(); scene.add(handleG);
+  { const add = (geo, mat, x = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, 0, z); handleG.add(m); return m; }, cyl = (r, l, n = 14) => new THREE.CylinderGeometry(r, r, l, n).rotateZ(Math.PI / 2);   // bar along x, line along +z
+    add(cyl(0.0145, 0.36), new THREE.MeshStandardMaterial({ color: 0x25507a, roughness: 0.85 })); add(cyl(0.0155, 0.03), M(0x15181b));
+    for (const s of [-1, 1]) { add(cyl(0.021, 0.022), M(0x15181b), s * 0.187); const a = new THREE.Vector3(s * 0.187, 0, 0), b = new THREE.Vector3(0, 0, 0.46), d = b.clone().sub(a), m = add(new THREE.CylinderGeometry(0.0055, 0.0055, d.length(), 6), M(0xe0b23c)); m.position.copy(a).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); }
+    add(new THREE.SphereGeometry(0.03, 12, 8).scale(0.8, 0.8, 1.6), M(0xd2542b), 0, 0.46); }
+  const BRIDLE = 0.46, _hq = new THREE.Quaternion(), _hv = new THREE.Vector3(), _hx = new THREE.Vector3(), _hy = new THREE.Vector3(), _hm = new THREE.Matrix4(), _nq = new THREE.Quaternion(), _rq2 = new THREE.Quaternion();
+  let rollT = -1, popSeen = -9, floatK = 0;
+  // Physics state → what the movement layer needs (see createRiderPose), then bones, board and handle. `tow` = the line's upper end (world)
+  function poseRider(R, tow) {
+    const o = sim.out, sw = sim.switchStance, A = sim.arcade, on = sim._onRail, dt = Math.max(0, Math.min(0.1, sim.t - rollT)); if (sim.t < rollT || rollT < 0) { rollQ.identity(); riderModel.pose.reset(); popSeen = -9; } rollT = sim.t;
+    natG.rotation.y = sw ? 0 : Math.PI; if (sim.line.attached && floatK) riderModel.pose.reset(); floatK = sim.line.attached ? 0 : floatK + (1 - floatK) * (1 - Math.exp(-3.5 * dt)); rider.position.y -= 0.5 * floatK;
+    // lean: about the board's axis on the water; on a rail he tips across the way he is going, whichever way the board points
+    const hv = Math.atan2(R.vy, R.vx) - R.psi, V = Math.hypot(R.vx, R.vy), tx = V > 1 ? Math.cos(hv) : 1, tz = V > 1 ? -Math.sin(hv) : 0;   // direction of travel in the board's frame (x nose, z right)
+    if (A && on) _hq.setFromAxisAngle(_hv.set(tx, 0, tz), 0.35 * sim.bal); else _hq.setFromAxisAngle(_hv.set(1, 0, 0), R.phi + ((R.phi > 0 !== sw ? 0.7 : 0.25) * Math.sign(R.phi) - R.phi) * floatK);   // floating: on his back or upright in the vest, never face down
+    rollQ.slerp(_hq, dt > 0 ? 1 - Math.exp(-(on || !o.inWater ? 22 : 60) * dt) : 1); rollG.quaternion.copy(rollQ);
+    styleG.position.set(0, 0, 0); styleG.quaternion.identity(); rider.updateMatrixWorld(true); natG.getWorldQuaternion(_nq).invert();
+    const C = sim._rail && !o.inWater ? sim._rail : null;                                          // on a feature the board lies along its surface
+    if (sim._popT !== undefined && sim._popT > popSeen) popSeen = sim._popT;
+    const sgn = sw ? 1 : -1, rope = _hv.copy(tow).sub(V3(sim.line.hp[0], sim.line.hp[1], sim.line.hp[2])).normalize().applyQuaternion(_nq).clone();
+    const P = riderModel.pose.update({ t: sim.t, leg: R.leg, theta: R.theta || 0, boardPitch: C ? Math.atan(C.sl * C.cA) : o.inWater || o.air ? o.pitch || 0 : 0, boardRoll: (R.ankle || 0) + (C ? Math.atan(C.sl * C.sA) : 0), hOff: R.hOff || 0, arm: R.arm || 0, F: sim.line.F,
+      rope, travel: new THREE.Vector3(sgn * tx, 0, sgn * tz), sw, air: !!sim.jump && o.air, z: R.z, vz: R.vz, spinRate: sim.jump ? R.r : 0, popped: popSeen, grab: sim.grab, onRail: on, slide: A ? sim._slide : sim.spinIn, bal: sim.bal || 0, charge: sim.charge || 0, cut: R.phi, attached: sim.line.attached });
+    riderModel.apply(); boardG.position.copy(P.board.p); boardG.quaternion.copy(P.board.q);
+    styleG.quaternion.copy(P.tilt); if (!sw) styleG.quaternion.set(-P.tilt.x, P.tilt.y, -P.tilt.z, P.tilt.w);
+    _hv.copy(P.pivot).applyQuaternion(natG.quaternion); styleG.position.copy(_hv).sub(_hx.copy(_hv).applyQuaternion(styleG.quaternion));
+    rider.updateMatrixWorld(true);
+    // handle in the world: bar as he holds it, bridle along the line. Returns where the line ends
+    if (P.handle.held) { handleG.position.copy(P.handle.p).applyMatrix4(natG.matrixWorld); _hx.copy(P.handle.axis).transformDirection(natG.matrixWorld); }
+    else { handleG.position.copy(tmpB); _hx.set(-sim.carrier.ty, 0, -sim.carrier.tx); }
+    _hv.copy(tow).sub(handleG.position).normalize(); _hy.copy(_hv).cross(_hx).normalize(); _hx.copy(_hy).cross(_hv).normalize(); handleG.quaternion.setFromRotationMatrix(_hm.makeBasis(_hx, _hy, _hv)); handleG.updateMatrixWorld(true);
+    return _hv.multiplyScalar(BRIDLE).add(handleG.position);
   }
-  function seg(m, a, b) { const d = b.clone().sub(a), L = d.length(); m.position.copy(a); m.quaternion.setFromUnitVectors(up, d.normalize()); m.scale.set(1, Math.max(1e-3, L), 1); }
-  function ball(r, mat, sx = 1, sy = 1, sz = 1, parent = bodyG) { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 18, 14), mat); m.scale.set(sx, sy, sz); parent.add(m); return m; }
-  const mBasis = new THREE.Matrix4();
-  function orient(obj, pos, yAxis, zFace) {   // local y = yAxis, local z = face/front
-    const Y = yAxis.clone().normalize(), Z = zFace.clone().sub(Y.clone().multiplyScalar(zFace.dot(Y))).normalize(), X = Y.clone().cross(Z);
-    mBasis.makeBasis(X, Y, Z); obj.quaternion.setFromRotationMatrix(mBasis); obj.position.copy(pos);
-  }
-  function lathe(profile, mat, depthScale, segs = 28) {   // [radius, height] around y; flattened in z (chest depth)
-    const g = new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r, h)), segs); g.scale(1, 1, depthScale);
-    return new THREE.Mesh(g, mat);
-  }
-  // Trunk (frame: y = spine, z = chest forward, x = towards the left shoulder)
-  const torsoG = new THREE.Group(); bodyG.add(torsoG);
-  torsoG.add(lathe([[0.001, 0], [0.128, 0.01], [0.136, 0.06], [0.124, 0.16], [0.132, 0.24], [0.155, 0.33], [0.172, 0.41], [0.182, 0.46], [0.16, 0.5], [0.1, 0.535], [0.055, 0.55], [0.001, 0.555]], neo, 0.64));
-  // Impact vest (Follow): printed foam panels up over the shoulders, neoprene collar at the neck, front zip; no belts
-  torsoG.add(lathe([[0.001, 0.12], [0.148, 0.12], [0.152, 0.2], [0.158, 0.3], [0.178, 0.4], [0.188, 0.46], [0.17, 0.505], [0.11, 0.54], [0.072, 0.556], [0.066, 0.562]], vestM, 0.74));
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.016, 8, 24), vestTrim); collar.scale.set(1, 0.8, 1); collar.rotation.x = Math.PI / 2; collar.position.y = 0.558; torsoG.add(collar);
-  const zipM = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.34, 0.01), vestTrim); zipM.position.set(0, 0.3, 0.13); torsoG.add(zipM);
-  // Pelvis + boardshorts + glutes
-  const pelvisG = new THREE.Group(); bodyG.add(pelvisG);
-  const hipsMesh = ball(1, shortsM, 0.165, 0.12, 0.115, pelvisG);
-  for (const sx of [-1, 1]) { const gl = ball(1, shortsM, 0.075, 0.08, 0.07, pelvisG); gl.position.set(0.065 * sx, -0.02, -0.065); }
-  const waist = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.016, 6, 24), strapM); waist.scale.set(1, 0.74, 1); waist.rotation.x = Math.PI / 2; waist.position.y = 0.075; pelvisG.add(waist);
-  const cord = new THREE.Mesh(new THREE.TorusGeometry(0.018, 0.003, 4, 10), buckleM); cord.position.set(0, 0.06, 0.108); pelvisG.add(cord);
-  // Head (frame: z = face): skull with the user's face (photo, src/face_texture.jpg, inlined by build.py) projected
-  // straight onto the front; ears, hair at the nape, helmet. Texture scale 0.594 mm/px: eye line at y = 0, chin at y ≈ −0.095 m.
-  const headG = new THREE.Group(); bodyG.add(headG);
-  const faceTex = new THREE.TextureLoader().load('/*__FACE_TEX__*/'); faceTex.encoding = THREE.sRGBEncoding;
-  const faceM = new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.6, metalness: 0.0 });
-  { const HS = [0.077, 0.1, 0.09], K = 0.000594, TW = 250, TH = 300, CX = 124, EY = 120;   // texture: size, face centre and eye line (px)
-    const g = new THREE.SphereGeometry(1, 40, 30), pos = g.attributes.position, uv = g.attributes.uv;
-    for (let i = 0; i < pos.count; i++) {       // planar front projection; the back of the head samples plain skin
-      const x = pos.getX(i) * HS[0], y = pos.getY(i) * HS[1];
-      if (pos.getZ(i) <= 0) uv.setXY(i, 0.01, 0.01); else uv.setXY(i, (CX + x / K) / TW, 1 - (EY - y / K) / TH);
-    }
-    g.scale(HS[0], HS[1], HS[2]); headG.add(new THREE.Mesh(g, faceM));
-  }
-  for (const sx of [-1, 1]) { const ear = ball(1, skinM, 0.011, 0.027, 0.019, headG); ear.position.set(0.077 * sx, -0.012, -0.006); }
-  const nape = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10, Math.PI, Math.PI, Math.PI * 0.35, Math.PI * 0.35), hairM); nape.scale.set(0.082, 0.1, 0.094); nape.rotation.x = -0.6; headG.add(nape);
-  const helmG = new THREE.Group(); helmG.rotation.x = -0.3; helmG.position.y = 0.018; headG.add(helmG);   // tipped back: front edge above the brows, back low over the nape
-  const shell = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.55), helmM); shell.scale.set(0.1, 0.12, 0.112); shell.position.y = 0.012; helmG.add(shell);
-  for (let i = 0; i < 5; i++) { const vt = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.004, 0.05), strapM); const a = (i - 2) * 0.35; vt.position.set(Math.sin(a) * 0.06, 0.125, Math.cos(a) * 0.01 - 0.01); vt.rotation.y = a; helmG.add(vt); }
-  { // messy hair sticking out under the helmet rim (fringe at the front, tufts at the sides and back; ear pads left clear)
-    const tuftG = new THREE.ConeGeometry(0.008, 1, 5); tuftG.translate(0, 0.5, 0);   // base at the origin, length 1 along +y
-    for (let a = -Math.PI, i = 0; a < Math.PI; a += 0.21, i++) {
-      if (Math.abs(Math.abs(a) - Math.PI / 2) < 0.42) continue;
-      const k = 0.25 * Math.sin(a * 7.3), d = V(Math.sin(a) * (0.45 + k) + 0.15 * Math.sin(i * 2.1), -0.88, Math.cos(a) * (0.45 - k)).normalize();
-      const t = new THREE.Mesh(tuftG, hairM); t.quaternion.setFromUnitVectors(up, d); t.scale.set(1, 0.02 + 0.014 * (0.5 + 0.5 * Math.sin(i * 3.7)), 1);
-      t.position.set(0.1 * 0.93 * Math.sin(a), 0.012 + 0.12 * Math.cos(Math.PI * 0.55), 0.112 * 0.93 * Math.cos(a)); helmG.add(t);
-    }
-  }
-  for (const sx of [-1, 1]) { const ep = ball(1, strapM, 0.022, 0.045, 0.042, headG); ep.position.set(0.09 * sx, -0.01, -0.005); }
-  const chinStrap = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.005, 5, 20, Math.PI), strapM); chinStrap.rotation.z = Math.PI; chinStrap.position.set(0, -0.02, 0.0); headG.add(chinStrap);
-  const neck = limb([[0.05, 0], [0.047, 0.5], [0.045, 1]], skinM);
-  // Arms: deltoid, upper arm (biceps/triceps), elbow, forearm, glove with fingers wrapped round the bar
-  const deltoid = [ball(0.062, neo, 1, 0.9, 0.95), ball(0.062, neo, 1, 0.9, 0.95)];
-  const uarm = [0, 1].map(() => limb([[0.054, 0], [0.05, 0.25], [0.049, 0.5], [0.043, 0.8], [0.038, 1]], neo, 1, 0.92));
-  const elbow = [ball(0.039, neo), ball(0.039, neo)];
-  const farm = [0, 1].map(() => limb([[0.04, 0], [0.043, 0.2], [0.037, 0.6], [0.028, 0.95], [0.027, 1]], neoPanel, 1, 0.8));
-  const cuffR = [0, 1].map(() => { const m = new THREE.Mesh(new THREE.TorusGeometry(0.029, 0.005, 5, 14), strapM); bodyG.add(m); return m; });
-  const handG = [0, 1].map(() => {   // frame: x = along the bar, y = towards the wrist, z = back of the hand
-    const g = new THREE.Group(); bodyG.add(g);
-    const palm = new THREE.Mesh(new THREE.CapsuleGeometry(0.03, 0.03, 3, 8), gloveM); palm.rotation.z = Math.PI / 2; palm.scale.set(1, 1, 0.55); palm.position.set(0, 0.045, 0.012); g.add(palm);
-    for (let f = 0; f < 4; f++) {     // four fingers curled round the grip (torus arcs about the bar axis)
-      const fg = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.0095, 6, 10, Math.PI * 1.45), gloveM);
-      fg.rotation.y = Math.PI / 2; fg.rotation.x = 0.35; fg.position.set(-0.03 + f * 0.02, 0.0, 0.0); g.add(fg);
-    }
-    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.01, 0.035, 3, 6), gloveM); thumb.position.set(0.045, 0.012, -0.022); thumb.rotation.set(0.2, 0, 1.2); g.add(thumb);
-    return g;
-  });
-  // Legs: thigh (quadriceps bulge in front), knee pad, shank with calf behind; boardshort legs
-  const thigh = [0, 1].map(() => limb([[0.058, 0], [0.07, 0.15], [0.085, 0.45], [0.094, 0.75], [0.098, 1]], neo, 1, 0.95));
-  const quad = [ball(1, neo, 0.05, 0.12, 0.04), ball(1, neo, 0.05, 0.12, 0.04)];
-  const shortsLeg = [0, 1].map(() => limb([[0.108, 0], [0.11, 0.6], [0.114, 1]], shortsM));
-  const kneeB = [ball(0.05, kneePadM, 1, 1, 1.05), ball(0.05, kneePadM, 1, 1, 1.05)];
-  const shin = [0, 1].map(() => limb([[0.036, 0], [0.042, 0.2], [0.05, 0.55], [0.053, 0.72], [0.048, 0.92], [0.05, 1]], neo));
-  const calf = [ball(1, neo, 0.042, 0.1, 0.036), ball(1, neo, 0.042, 0.1, 0.036)];
-  // Bindings: Slingshot Space Mob boots in white/grey (the user's). Closed-toe soft boot on a flat "bottomless" sole plate,
-  // tall shell with a removable 3D-moulded external tongue, built-in J-bars at the ankle, a laced liner showing at the
-  // collar and the tri-zone "Gummy Strap" closure (instep, ankle, upper shin). Proportions and shell height are
-  // estimated from product photos, not measured. Right foot forward = +x; toes point to −z (toeside), heel to +z.
-  // Each boot sits on the rockered deck (tilted to the local rocker slope at the insert position).
-  const mobShell = new THREE.MeshStandardMaterial({ color: 0xeceeee, roughness: 0.62, metalness: 0.0 });
-  const mobGrey = new THREE.MeshStandardMaterial({ color: 0xa9afb3, roughness: 0.55, metalness: 0.0 });    // external tongue
-  const mobDark = new THREE.MeshStandardMaterial({ color: 0x5b6166, roughness: 0.8, metalness: 0.0 });     // sole, toe bumper, J-bars
-  const mobLiner = new THREE.MeshStandardMaterial({ color: 0xc9cdd0, roughness: 0.85, metalness: 0.0 });
-  const mobStrap = new THREE.MeshStandardMaterial({ color: 0x7c8388, roughness: 0.5, metalness: 0.0, side: THREE.DoubleSide });   // gummy straps
-  mobGrey.side = THREE.DoubleSide;
-  const rBox = (w, h, d, r) => { const sh = new THREE.Shape(), x = w / 2 - r, z = d / 2 - r;   // rounded-corner slab (w along x, d along z)
-    sh.absarc(x, z, r, 0, Math.PI / 2); sh.absarc(-x, z, r, Math.PI / 2, Math.PI); sh.absarc(-x, -z, r, Math.PI, 1.5 * Math.PI); sh.absarc(x, -z, r, 1.5 * Math.PI, 2 * Math.PI);
-    const g = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 6 }); g.rotateX(Math.PI / 2); g.translate(0, h, 0); return g; };
-  // The foot part sits on the board; the shaft ("cuff") pivots at the ankle joint and is aligned with the shin every frame
-  // (updateBootCuffs), so the boot opening follows the leg the way the soft shell flexes on the real boot.
-  const cuffG = [], shinDirs = [V(0, 1, 0), V(0, 1, 0)];
-  const bootG = [0, 1].map(i => {
-    const xb = i ? -0.27 : 0.27, w = new THREE.Group(); bootsG.add(w);
-    w.position.set(xb, deckY(xb, 0), 0); w.rotation.z = Math.atan(rockSlope(xb));
-    const g = new THREE.Group(); w.add(g);
-    const cf = new THREE.Group(); cf.position.set(0, PHYS.ANKLE_H + 0.03 - deckY(xb, 0), 0); g.add(cf); cuffG.push(cf);   // pivot = ankle joint
-    const add = (geo, mat, x, y, z, rx = 0, sx = 1, sy = 1, sz = 1, par = g) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.x = rx; m.scale.set(sx, sy, sz); par.add(m); return m; };
-    const arc = (r0, r1, h, span) => new THREE.CylinderGeometry(r0, r1, h, 20, 1, true, Math.PI - span / 2, span);   // open shell piece centred on −z (front)
-    // foot part (fixed to the board)
-    add(rBox(0.118, 0.022, 0.315, 0.045), mobDark, 0, 0, -0.012);                                                // sole / base plate
-    add(new THREE.CapsuleGeometry(0.052, 0.16, 6, 16), mobShell, 0, 0.068, -0.03, Math.PI / 2, 1.0, 1, 0.78);      // foot shell
-    add(new THREE.SphereGeometry(0.05, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), mobDark, 0, 0.03, -0.118, -Math.PI / 2, 1.05, 0.9, 0.8);   // toe bumper
-    add(new THREE.SphereGeometry(0.062, 16, 10), mobShell, 0, 0.07, 0.05, 0, 1, 0.9, 0.95);                       // heel
-    add(arc(0.059, 0.059, 0.1, 2.0), mobGrey, 0, 0.06, -0.075, Math.PI / 2);                                       // tongue over the instep
-    add(arc(0.064, 0.064, 0.036, 2.6), mobStrap, 0, 0.06, -0.06, Math.PI / 2);                                     // instep strap
-    // shaft (follows the shin; y = up the shin from the ankle joint, −z = front)
-    add(new THREE.CylinderGeometry(0.058, 0.066, 0.2, 20), mobShell, 0, 0.055, 0.01, 0, 1, 1, 1, cf);              // shell
-    add(new THREE.TorusGeometry(0.058, 0.012, 8, 24), mobLiner, 0, 0.155, 0.01, Math.PI / 2, 1, 1, 1, cf);         // liner collar
-    add(arc(0.064, 0.072, 0.17, 1.9), mobGrey, 0, 0.07, 0.01, 0, 1, 1, 1, cf);                                     // external tongue
-    for (const sd of [-1, 1]) add(new THREE.BoxGeometry(0.006, 0.07, 0.045), mobDark, sd * 0.066, 0.015, 0.02, 0, 1, 1, 1, cf);   // J-bars
-    for (const [y, r] of [[0.04, 0.075], [0.125, 0.071]])                                                          // ankle and shin gummy straps
-      add(new THREE.CylinderGeometry(r, r, 0.032, 24, 1, true), mobStrap, 0, y, 0.01, 0, 1, 1, 1, cf);
-    for (let k = 0; k < 3; k++) add(new THREE.BoxGeometry(0.04, 0.004, 0.006), mobLiner, 0, 0.146 - k * 0.016, -0.045 - k * 0.004, 0, 1, 1, 1, cf);   // liner laces
-    g.rotation.y = i ? 0.26 : -0.26;   // slight "duck" stance
-    return w;
-  });
-  const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _dv = new THREE.Vector3();
-  function updateBootCuffs() {   // shin direction (bodyG frame) → each cuff's parent frame
-    bodyG.getWorldQuaternion(_q1);
-    for (let i = 0; i < 2; i++) {
-      cuffG[i].parent.getWorldQuaternion(_q2);
-      _dv.copy(shinDirs[i]).applyQuaternion(_q1).applyQuaternion(_q2.invert()).normalize();
-      cuffG[i].quaternion.setFromUnitVectors(up, _dv);
-    }
-  }
-  const handleBar = (() => { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.38, 10), M(0x2a2f33)); bodyG.add(m);
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 10), M(0x3c78a8)); m.add(grip); return m; })();
-  const SHIN = PHYS.SHANK_LEN, THIGH = PHYS.THIGH_LEN, UARM = 0.291, FARM = 0.278, STANCE = PHYS.STANCE / 2;
-  function ik2(a, b, l1, l2, pole) {   // two-link IK; the joint bends towards 'pole'
-    const d = b.clone().sub(a), L = Math.min(d.length(), l1 + l2 - 1e-4), dn = d.clone().normalize();
-    const x = (l1 * l1 - l2 * l2 + L * L) / (2 * L), h = Math.sqrt(Math.max(0, l1 * l1 - x * x));
-    const pp = pole.clone().sub(dn.clone().multiplyScalar(pole.dot(dn))).normalize();
-    return [a.clone().add(dn.clone().multiplyScalar(x)).add(pp.multiplyScalar(h)), a.clone().add(dn.multiplyScalar(L))];
-  }
-  const handleLocal = new THREE.Vector3(), lineDirLocal = new THREE.Vector3(1, 0.4, 0);
-  // Pose from the physics state: leg length (knees), fore–aft lean θ (relative to the trimmed board), roll is applied to
-  // the whole group, handle height offset and arm yield from the multi-body model.
-  function poseRider(l, lineF, attached, phi, theta = 0, hOff = 0, arm = 0, trim = 0, sw = false, grab = null) {
-    const edgeFade = 1 - Math.min(1, Math.abs(phi) / 0.9);
-    const th = attached ? (sw ? -1 : 1) * (theta - trim) : 0;                              // lean back towards the tail (−x), relative to the board
-    const ankles = [V(STANCE, PHYS.ANKLE_H + 0.03, 0.0), V(-STANCE, PHYS.ANKLE_H + 0.03, 0.0)];
-    const sitBack = Math.min(0.1, 0.02 + lineF / 9000) * edgeFade;      // hips hang back to the heel side (+z) on the line
-    const pel = V(-l * Math.sin(th) - 0.02, l * Math.cos(th) + 0.03, sitBack), hipW = 0.095;
-    // Direction of the line in the board frame → chest and pelvis open towards it
-    const dir = lineDirLocal.clone(); if (dir.lengthSq() < 1e-6) dir.set(1, 0, 0); dir.normalize();
-    const lineAng = Math.atan2(dir.x, -dir.z);                         // 0 = line on the toe side, + = towards the nose
-    const face = V(Math.sin(0.25), 0, -Math.cos(0.25));
-    orient(pelvisG, pel, V(-Math.sin(th), Math.cos(th), 0), face);
-    const hipX = V(-face.z, 0, face.x).normalize();
-    const hips = [pel.clone().add(hipX.clone().multiplyScalar(hipW)), pel.clone().add(hipX.clone().multiplyScalar(-hipW))];
-    const kneeFwd = [], kneesP = [];
-    for (let i = 0; i < 2; i++) {
-      const [kn, hp] = ik2(ankles[i], hips[i], SHIN, THIGH, V(i ? -0.3 : 0.3, 0.1, -1));
-      seg(shin[i], ankles[i], kn); seg(thigh[i], kn, hp); kneeB[i].position.copy(kn); kneesP.push(kn);
-      seg(shortsLeg[i], hp, hp.clone().lerp(kn, 0.42));
-      const sh = kn.clone().sub(ankles[i]).normalize(), tg = hp.clone().sub(kn).normalize();
-      shinDirs[i].copy(sh);
-      const post = V(0, 0, 1).sub(sh.clone().multiplyScalar(sh.z)).normalize();          // behind the shank (heel side)
-      calf[i].position.copy(ankles[i].clone().lerp(kn, 0.66)).add(post.clone().multiplyScalar(0.022)); calf[i].quaternion.setFromUnitVectors(up, sh);
-      const ant = V(0, 0, -1).sub(tg.clone().multiplyScalar(-tg.z)).normalize();          // in front of the thigh
-      quad[i].position.copy(kn.clone().lerp(hp, 0.5)).add(ant.multiplyScalar(0.03)); quad[i].quaternion.setFromUnitVectors(up, tg);
-      kneeFwd.push(Math.max(0, -kn.z));
-    }
-    // Trunk: flexes forward over the toes as the knees bend (athletic stance), leans back with θ, hangs to the heel side
-    // with the line; chest twists towards the line.
-    const crouch = Math.max(0, Math.min(1, (PHYS.LEG_NOM + 0.05 - l) / 0.35));
-    const flex = 0.12 + 0.35 * crouch, hang = (0.1 + Math.min(0.3, lineF / 3000)) * edgeFade;
-    const spine = V(-Math.sin(th) * 1.1, 1, Math.sin(hang) - Math.sin(flex)).normalize();
-    const twist = Math.max(-0.2, Math.min(1.0, 0.45 + 0.4 * lineAng)), chestFace = V(Math.sin(twist), 0, -Math.cos(twist));
-    orient(torsoG, pel.clone().add(V(0, 0.04, 0)), spine, chestFace);
-    torsoG.updateMatrix();
-    const T = p => p.clone().applyMatrix4(torsoG.matrix);
-    const shoulders = [T(V(-0.19, 0.47, -0.01)), T(V(0.19, 0.47, -0.01))];     // right, left (local +x = left side)
-    deltoid[0].position.copy(shoulders[0]); deltoid[1].position.copy(shoulders[1]);
-    const neckBase = T(V(0, 0.53, -0.01)), neckTop = T(V(0, 0.63, 0.012));
-    seg(neck, neckBase, neckTop);
-    // Head looks ahead along the direction of travel (+x) over the right shoulder, a little down towards the water
-    orient(headG, neckTop.clone().add(spine.clone().multiplyScalar(0.085)), V(0, 1, 0).add(spine).normalize(), V(1, -0.2, -0.35 + 0.15 * Math.max(0, -lineAng)));
-    // Handle: in front of the hips towards the line, raised/lowered by hOff; the arms yield by 'arm'
-    handleLocal.copy(pel).add(V(0.02, 0.1 + hOff, -0.1)).add(dir.clone().multiplyScalar(0.3 + 0.45 * Math.min(arm, 0.5)));
-    const barAxis = V(-dir.z, 0, dir.x).normalize();
-    handleBar.position.copy(handleLocal); handleBar.quaternion.setFromUnitVectors(up, barAxis); handleBar.visible = attached;
-    let hands = [handleLocal.clone().add(barAxis.clone().multiplyScalar(0.075)), handleLocal.clone().add(barAxis.clone().multiplyScalar(-0.075))];
-    if (hands[0].distanceTo(shoulders[0]) > hands[1].distanceTo(shoulders[0])) hands = [hands[1], hands[0]];
-    if (!attached) hands = [shoulders[0].clone().add(V(0.25, -0.35, -0.2)), shoulders[1].clone().add(V(-0.2, -0.4, -0.2))];
-    let gi = -1;
-    if (attached && grab && grab.type && grab.reach > 0) {    // grab: one hand leaves the handle for the nose (+x) or tail (−x) on the toe-side edge
-      const tgt = V(grab.type * 0.6 * (sw ? -1 : 1), 0.07, -0.17);
-      gi = shoulders[0].distanceTo(tgt) < shoulders[1].distanceTo(tgt) ? 0 : 1;
-      hands[gi] = hands[gi].clone().lerp(tgt, grab.reach);
-    }
-    for (let i = 0; i < 2; i++) {
-      const [el, hd] = ik2(shoulders[i], hands[i], UARM, FARM, V(i ? -0.3 : 0.3, -1, 0.35));
-      seg(uarm[i], shoulders[i], el); seg(farm[i], el, hd); elbow[i].position.copy(el);
-      const fd = hd.clone().sub(el).normalize();
-      cuffR[i].position.copy(el.clone().lerp(hd, 0.93)); cuffR[i].quaternion.setFromUnitVectors(V(0, 0, 1), fd);
-      if (attached && i !== gi) {   // hand frame: x along the bar, y back towards the wrist
-        const X = barAxis.clone(), Y = fd.clone().negate().sub(X.clone().multiplyScalar(-fd.dot(X))).normalize(), Z = X.clone().cross(Y);
-        mBasis.makeBasis(X, Y, Z); handG[i].quaternion.setFromRotationMatrix(mBasis); handG[i].position.copy(hd);
-      } else orient(handG[i], hd, fd.clone().negate(), V(0, 0, -1));
-    }
-  }
+  const rollQ = new THREE.Quaternion();
   // Sprøjt fra railen: partikler, hvis mængde følger fart, kant og sideslip
   const SPN = 2400, spPos = new Float32Array(SPN * 3), spVel = new Float32Array(SPN * 3), spAge = new Float32Array(SPN).fill(9);
   const spGeo = new THREE.BufferGeometry(); spGeo.setAttribute('position', new THREE.BufferAttribute(spPos, 3));
@@ -1927,19 +1734,11 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
       cableArrow.position.copy(V3(R.x, R.y, 0.25)); cableArrow.rotation.y = Math.atan2(C.ty, C.tx);  // kablets retning
     }
     riderTag.position.copy(V3(R.x, R.y, bz + 4.5)); riderTag.visible = !camMode.startsWith('fixed:') && camMode !== 'follow' && camMode !== 'start' && camMode !== 'oe' && camMode !== 'drone'; for (const l of mastLabels.concat(obsTags)) l.visible = riderTag.visible;
-    boardG.rotation.set(R.phi, 0, sim.out.inWater || sim.out.air ? (sim.out.pitch || 0) : 0);   // krop+board: læn (roll) + pitch
-    boardOnly.rotation.x = R.ankle || 0;                                                          // ankel-kant af boardet alene
     // line: lige i træk, hængende i slæk
     tmpA.copy(V3(sim.towPt.x, sim.towPt.y, sim.towPt.z - 0.5));   // trækpunktet (ophænget kan svinge ud i hjørner)
-    // krop: linens retning i boardets ramme -> håndtag -> arme
-    rider.updateMatrixWorld(true);
-    bodyG.rotation.y = sim.switchStance ? Math.PI : 0; bootsG.rotation.y = bodyG.rotation.y; deckDecalG.rotation.y = bodyG.rotation.y; rider.updateMatrixWorld(true);
-    lineDirLocal.copy(bodyG.worldToLocal(tmpA.clone())).sub(bodyG.worldToLocal(V3(sim.line.hp[0], sim.line.hp[1], sim.line.hp[2])));
-    poseRider(R.leg, sim.line.F, sim.line.attached, R.phi, R.theta || 0, R.hOff || 0, R.arm || 0, sim.out.inWater || sim.out.air ? (sim.out.pitch || 0) : 0, sim.switchStance, sim.grab);
-    rider.updateMatrixWorld(true); updateBootCuffs();
+    tmpB.copy(V3(C.x - C.tx * 17, C.y - C.ty * 17, 0.12));   // sluppet håndtag slæbes efter carrier
+    tmpB.copy(poseRider(R, tmpA));
     updateSpray(R); updateFoam(R);
-    if (sim.line.attached) tmpB.copy(bodyG.localToWorld(handleLocal.clone()));
-    else tmpB.copy(V3(C.x - C.tx * 17, C.y - C.ty * 17, 0.3));   // sluppet håndtag slæbes efter carrier
     const dist = tmpA.distanceTo(tmpB), sag = sim.line.slack && sim.line.attached ? Math.sqrt(Math.max(0, PHYS.LINE_LENGTH ** 2 - dist ** 2)) * 0.5 : 0;
     for (let i = 0; i < LN; i++) { const u = i / (LN - 1); ropePts[i].copy(tmpA).lerp(tmpB, u); ropePts[i].y = Math.max(ropePts[i].y - sag * 4 * u * (1 - u), 0.05); }
     const camNow = camMode === 'top' ? ortho : fixedCameras?.cameras.get(camMode.slice(6)) || persp;
@@ -2072,7 +1871,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
       return images;
     }
   });
-  window.__ccpDebug = { sim, persp, controls, setCam, startArea, surroundings, scene, renderer, operatorPanel, speedGauge, tensionGauge, hist, series, fixedCameras, get arc() { return arc; } };   // for automated screenshots/tests
+  window.__ccpDebug = { sim, riderModel, persp, controls, setCam, startArea, surroundings, scene, renderer, operatorPanel, speedGauge, tensionGauge, hist, series, fixedCameras, get arc() { return arc; } };   // for automated screenshots/tests
   setCam(location.hash === '#oe' ? 'oe' : location.hash === '#start-area' ? 'start' : location.hash === '#hang-around' ? 'hang-around' : 'follow');
   if (['#start-area', '#oe', '#hang-around'].includes(location.hash)) { startSim(); setPlay(false); }
   if (location.hash === '#flyby') startDemo();

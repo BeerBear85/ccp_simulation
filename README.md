@@ -71,6 +71,7 @@ All constants are in the `PHYS` block at the top of `src/physics.js`, with unit 
 
 - **Control cabin, start and lounge**: reconstruction from the user's CCP photos and Google Earth views 9860–9864. The deck follows the through-jetty, with a road-side cabin, stepped seating, lattice mast, road access, two finger piers and a transverse walkway. Select **Start / lounge** for a paused orbit view, or open the simulator with `#start-area`. Dimensions are estimated; the launch retains its original world position, orientation and contact geometry independently of the deck. See `docs/start_area_model.md` for sources, assumptions and GLB export.
 
+- **Rider model** (appearance only): one skinned body with wetsuit, impact vest, boardshorts, helmet, gloves and boots. The physics gives the board, hip height, lean, rope and trick; `src/rider.js` adds the rest: crouch and ollie, knees up in the air, a hand that really holds the board in a grab with the other leg pushed out, shoulders and head leading a spin while the handle passes behind his back, landing in the knees, one free arm for balance on rails, and floating in the vest after a fall.
 - **Obstacle decals and algae** (appearance only, from the layout report's illustrations): printed lettering on OC, OE, OF, OG, OH and OI in a plain bold typeface (not the brands' logo artwork), fitted inside each face; green-brown algae at the water line on every obstacle, drawn in the obstacle shader from height. Shapes, sizes, positions and contact are unchanged.
 - **Light and materials**: colours are lit in linear light with sRGB output and ACES tone mapping; the sky is prefiltered into an environment map that lights every material. Everything solid casts shadows near the rider.
 - **Foam and spray**: a white track behind the board that spreads and breaks up, foam where features meet the water, and a splash on touchdown.
@@ -88,11 +89,14 @@ All constants are in the `PHYS` block at the top of `src/physics.js`, with unit 
 | `src/surroundings.js` | Calibrated shoreline and visual environment; shared water/road data for start access. |
 | `src/arcade.js`, `src/arcade.css` | Arcade mode: score, combos, run, on-screen display and input. The riding rules are in `physics.js`. |
 | `src/template.html` | UI, rendering and controls. `/*__PHYSICS__*/` is replaced by `physics.js` at build. |
-| `src/vest_texture.jpg` | Print of the rider's vest (Follow, photo of the back); inlined as a data URI by `build.py`. |
-| `src/face_texture.jpg` | The rider's face (photo of the user, cropped and feathered to skin colour); projected onto the front of the head, inlined by `build.py`. |
+| `src/rider.js` | The rider on screen: the skinned model and the movement layer that poses him from the physics state (appearance only). |
+| `src/rider.bin`, `src/rider_*.webp` | The rider's body with skin weights, and its colour, normal and roughness textures. Written by `tools/build_rider.py`, inlined by `build.py`. |
+| `src/vest_texture.jpg`, `src/face_texture.jpg` | Photos of the user's vest and face; painted onto the body by `tools/build_rider.py`. |
+| `tools/build_rider.py` | Sculpts, unwraps, bakes and skins the rider (about 40 s). Only needed after a change to the body or clothes; needs `numpy opencv-python scikit-image scipy fast-simplification xatlas`. |
 | `build.py` | Builds `dist/copenhagen_cable_park_sim.html` (standalone) and `.frag.html` (artifact body). |
 | `dist/` | Built simulator. |
 | `tests/demo_autopilot.test.js` | The drone-flyby demo rider rides three laps without a fall in 0, 4 and 8 m/s wind, lands a tail grab and a 360 and slides OA; round the corners and to OA he stays below 38 km/h, 8 m out at TD, with a peak line force below 1 kN and the line force at TA rising slower than 5 kN/s; free riding with `FREE_RIDE_CORNERS` stays below 38 km/h, 8 m out at TD and below 0.75 kN. |
+| `tests/rider.test.js` | The movement layer: hands on the bar and on the board, handle pass in a spin, balance on a rail, no jumps. Needs a local three.js r147 (`analysis/browser-vendor` or `CCP_BROWSER_VENDOR`), else skipped. |
 | `tests/arcade.test.js` | Arcade rules: too slow = off the rail, balance needed, jump heights, 180/360, combos, one-lap run, and that the realistic mode is unchanged. |
 | `tests/copenhagen_cable_park_sim_validation.js` | Headless validation against the physics report (straight case, edge manoeuvre, time-step convergence, energy residual, pop, sensitivity, starts, release limit, corners, wind, tricks, rails). |
 | `analysis/` | CCP layout and obstacle analyses (source material). |
