@@ -211,6 +211,7 @@
     <div class="cv-tag">ride Copenhagen Cable Park straight from your couch</div>
     <div class="cv-foot"><span>3D</span><i>●</i><span>in your browser</span><i>●</i><span>no wetsuit needed</span></div>
     <button class="cv-start" id="btnStart" type="button">START<span aria-hidden="true">▶</span></button>
+    <div class="cv-laps" role="group" aria-label="Laps in a run"><button type="button" data-laps="-1" aria-label="Fewer laps">−</button><output aria-live="polite">1 lap</output><button type="button" data-laps="1" aria-label="More laps">+</button></div>
     <button class="cv-real" id="btnReal" type="button">REALISTIC<small>the full simulator</small></button>
     <button class="cv-fly" id="btnFlyby" type="button" aria-label="Drone flyby: watch a demo rider run the park">
       <svg viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="#111" stroke-width="4" stroke-linecap="round">
@@ -224,6 +225,7 @@
     </button>
   </div>
   <div class="cv-m">
+    <div class="cv-laps" role="group" aria-label="Laps in a run"><button type="button" data-laps="-1" aria-label="Fewer laps">−</button><output aria-live="polite">1 lap</output><button type="button" data-laps="1" aria-label="More laps">+</button></div>
     <button class="go" id="btnStartM" type="button">START ▶</button>
     <button id="btnRealM" type="button">Realistic simulator</button>
     <button id="btnFlybyM" type="button">Drone flyby</button>
@@ -301,7 +303,8 @@
     <div class="arc" id="arcade" hidden>
       <div class="arc-top">
         <div class="arc-points"><div class="arc-score" id="arcScore">0</div><div class="arc-combo" id="arcCombo" hidden></div></div>
-        <div class="arc-lap" id="arcLap" role="img" aria-label="Progress round the lap"></div>
+        <div class="arc-lap" id="arcLap" role="img" aria-label="Progress of the run"></div>
+        <div class="arc-lapno" id="arcLapNo" hidden></div>
         <button class="arc-pause" id="arcPause" type="button" aria-label="Pause">❚❚</button>
       </div>
       <div class="arc-speed" id="arcSpeed">
@@ -1396,9 +1399,18 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   function startSim(mode = 'realistic') {
     if (!coverOpen()) return;
     cover.classList.add('gone'); cover.setAttribute('aria-hidden', 'true');
-    setArcade(mode === 'arcade');
+    arc.setLaps(laps); setArcade(mode === 'arcade');
     setPlay(true); view.focus?.({ preventScroll: true });
   }
+  // Laps in an arcade run, chosen on the start screen (kept in the browser)
+  let laps = 1; try { laps = +localStorage.getItem('ccpLaps') || 1; } catch (e) {}
+  function setLaps(n) {
+    laps = Math.max(1, Math.min(CCP_ARCADE.RUN.maxLaps, Math.round(n) || 1)); try { localStorage.setItem('ccpLaps', String(laps)); } catch (e) {}
+    for (const box of document.querySelectorAll('.cv-laps')) { box.querySelector('output').textContent = laps === 1 ? '1 lap' : laps + ' laps';
+      for (const b of box.querySelectorAll('button')) b.disabled = +b.dataset.laps < 0 ? laps <= 1 : laps >= CCP_ARCADE.RUN.maxLaps; }
+  }
+  setLaps(laps);
+  for (const b of document.querySelectorAll('.cv-laps button')) b.onclick = () => setLaps(laps + +b.dataset.laps);
   $('btnStart').onclick = $('btnStartM').onclick = () => startSim('arcade');
   $('btnReal').onclick = $('btnRealM').onclick = () => startSim('realistic');
   /* ---------- Drone flyby: demo rider (autopilot in physics.js) + a director camera ---------- */

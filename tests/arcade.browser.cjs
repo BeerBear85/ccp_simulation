@@ -36,7 +36,7 @@ const base = process.env.CCP_BASE_URL || 'http://127.0.0.1:8765', vendor = proce
   const t = await sim(page, 's.t'); await page.waitForTimeout(400); assert.equal(await sim(page, 's.t'), t, 'time stands still while paused');
   await page.keyboard.press('Enter'); await until(page, `s.t > ${t}`);
   // End of the lap: result card, then a new run
-  await page.evaluate(() => { const s = __ccpDebug.sim; __ccpDebug.arc.game.combo = null; s.jump = null; s.carrier.s = s.path.length + 13; s.respawn(); });
+  await page.evaluate(() => { const s = __ccpDebug.sim; __ccpDebug.arc.game.combo = null; s.jump = null; s.carrier.s = s.path.length + 33; s.respawn(); });
   await until(page, 'a.game.state === "over"'); assert.ok(await page.locator('#arcAgain').isVisible());
   await page.keyboard.press('Enter'); await until(page, 'a.game.state === "ride" && s.t < 3 && s.t > 0');
   // Menu → realistic simulator
@@ -48,7 +48,11 @@ const base = process.env.CCP_BASE_URL || 'http://127.0.0.1:8765', vendor = proce
 
   // Upright phone, two fingers
   page = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  // Laps: chosen on the start screen, shown during the run, and remembered
+  const more = page.locator('.cv-m [data-laps="1"]'), fewer = page.locator('.cv-m [data-laps="-1"]'); assert.equal(await fewer.isDisabled(), true);
+  await more.tap(); await more.tap(); await more.tap(); await fewer.tap(); assert.equal(await page.locator('.cv-m output').textContent(), '3 laps');
   await page.locator('#btnStartM').tap(); await until(page, 's.mode === "arcade" && s.t > 5.5');
+  assert.equal(await page.locator('#arcLapNo').textContent(), 'Lap 1/3'); assert.equal(await sim(page, 'a.game.laps'), 3); assert.equal(await page.evaluate(() => localStorage.getItem('ccpLaps')), '3');
   const press = (act, type, id) => page.locator(`[data-act="${act}"]`).dispatchEvent(type, { pointerId: id, pointerType: 'touch', bubbles: true, isPrimary: id === 1 });
   await press('right', 'pointerdown', 1); await press('jump', 'pointerdown', 2);
   await until(page, 's.steerIn === 1 && s.jumpIn'); await press('jump', 'pointerup', 2); await until(page, '!s.jumpIn && s.steerIn === 1 && s.jump'); await press('right', 'pointerup', 1);

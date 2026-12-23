@@ -249,7 +249,9 @@ const ARCADE = {
     SLACK_FROM: 0.8, SLACK_FULL: 1.6, SLACK_GRIP: 0.3, SLACK_BACK: 0.7, SINK_V: 2.8, SINK_T: 1,   // slack rope: a little later than in the realistic mode
     CARVE_SLIP: 0.5, LEAN_RATE_DEG: 240, FALL_DEG: 999, PITCH_FALL_BACK: 999, PITCH_FALL_FWD: 999, BOTTOM_OUT_V: 99, LAND_VZ_MAX: 99 },
   // Steering on the water: ←/→ ask for a heading relative to the cable; letting go rides straight along the cable
-  STEER_DEG: 32,         // °      heading off the cable direction with the key held
+  STEER_DEG: 32,         // °      heading off the cable direction with the key held …
+  STEER_HARD: 48,        // °      … and this when it is held on: the edge gets harder, and so does the pull. With 32° alone the line
+  HARD_FROM: 1.2, HARD_TO: 2.4,  // s      never pulled more than 1.4 kN on a straight, so he could not lose it (user, 23 Dec 2026)
   STEER_KP: 1.7,         // 1/s    heading error → turn rate
   STEER_KD: 0.25,        // –      damping on the turn rate
   TURN_PER_LEAN: 0.95,   // 1/s    turn rate per degree of lean at CARVE_SLIP 0.5 (measured headless)
@@ -257,9 +259,11 @@ const ARCADE = {
   BODY_W: 9,             // rad/s  how quickly the body is brought upright in the air and on features
   // Holding on and staying up (user, 23 Dec 2026: he must be able to fall in the corners, with a little more tolerance than
   // the realistic mode, which lets go at 1.3 kN after 0.03 s). The grip runs from 1 to 0 while the line pulls more than
-  // GRIP_N: grip' = −(F/GRIP_N − 1)/GRIP_T, so 2 kN can be held for about 0.8 s and 3 kN for 0.25 s.
-  GRIP_N: 1600,          // N      line force he can hold for good
-  GRIP_T: 0.2,           // s      time to lose the handle at twice GRIP_N
+  // GRIP_N: grip' = −(F/GRIP_N − 1)/GRIP_T, so 1.7 kN can be held for about 0.45 s, 2 kN for 0.18 s and 3 kN for 0.06 s.
+  // Until the evening of 23 Dec 2026: 1.6 kN and 0.2 s (2 kN for 0.8 s). A hard pull is over sooner than that, so he kept the handle.
+  GRIP_N: 1500,          // N      line force he can hold for good
+  GRIP_T: 0.06,          // s      time to lose the handle at twice GRIP_N
+  GRIP_WARN: 0.75,       // –      from this share of what he can hold the game tells him to let go
   GRIP_BACK: 0.8,        // 1/s    recovery below GRIP_N
   GRIP_ONE: 0.75,        // –      one hand on the handle (grab): GRIP_N × this
   LEAN_FALL: 75,         // °      tipped over by the line beyond this lean (realistic mode: 72) …
@@ -645,7 +649,7 @@ function createSim(opts = {}) {
     A = m === 'arcade' ? { ...ARCADE, ...opts.arcade } : null;
     Object.assign(P, realistic, A ? A.phys : null);
     sim.mode = A ? 'arcade' : 'realistic'; sim.arcade = A; sim.events.length = 0;
-    Object.assign(sim, { steerIn: 0, jumpIn: false, grip: 1, _gripF: 0, _hardT: -9, _slackT: -9, _loose: 0, _sink: 0, bal: 0, balV: 0, charge: 0, _railS: null, _slipOb: null, _slide: 0, _align: false });
+    Object.assign(sim, { steerIn: 0, jumpIn: false, grip: 1, _gripF: 0, _hardT: -9, _slackT: -9, _loose: 0, _sink: 0, _steerT: 0, bal: 0, balV: 0, charge: 0, _railS: null, _slipOb: null, _slide: 0, _align: false });
   };
   const emit = (type, data) => { sim.events.push({ type, t: sim.t, ...data }); if (sim.events.length > 64) sim.events.shift(); };
   // Start dock geometry: u along the carpet axis (0 = centre), v across; surface height h(u)
@@ -711,7 +715,7 @@ function createSim(opts = {}) {
       _cop: 0, _thRef: undefined, _phiRef: undefined, _Nprev: 0, _Izz: null, _IzzPrev: null,
       _rail: null, _railRun: null, _railBase: 0, _onRail: false, _onDock: true,
       // arcade state (idle in the realistic mode)
-      steerIn: 0, jumpIn: false, charge: 0, bal: 0, balV: 0, _jumpWas: false, _popAsk: -9, _popT: -9, _supT: -9, _pull: 0,
+      steerIn: 0, jumpIn: false, charge: 0, _steerT: 0, bal: 0, balV: 0, _jumpWas: false, _popAsk: -9, _popT: -9, _supT: -9, _pull: 0,
       _vApp: 0, _slide: 0, _slideWas: 0, _railS: null, _slipOb: null, _align: false, _airT: 0,
     });
     sim.events.length = 0;
@@ -864,8 +868,10 @@ function createSim(opts = {}) {
   function arcadeControls(dt) {
     const R = sim.rider, st = Math.max(-1, Math.min(1, sim.steerIn));
     // ←/→ → wanted heading → turn rate → lean. The board frame flips when riding switch; the heading already accounts for it.
-    const err = wrapPi(R.psi - (chordYaw() - st * A.STEER_DEG * D2R)) / D2R;                       // + = heading too far left → lean right
     const onWater = !sim.jump && !sim._onRail && !sim._onDock;
+    sim._steerT = onWater && st && Math.sign(st) === Math.sign(sim._steerT || st) ? sim._steerT + Math.sign(st) * dt : 0;   // s held to one side, + = right
+    const hard = Math.max(0, Math.min(1, (Math.abs(sim._steerT) - A.HARD_FROM) / (A.HARD_TO - A.HARD_FROM)));
+    const err = wrapPi(R.psi - (chordYaw() - st * (A.STEER_DEG + (A.STEER_HARD - A.STEER_DEG) * hard) * D2R)) / D2R;   // + = heading too far left → lean right
     const lean = onWater ? (A.STEER_KP * err + A.STEER_KD * R.r / D2R) / A.TURN_PER_LEAN : 0;
     sim.leanCmdIn = Math.max(-P.LEAN_MAX_DEG, Math.min(P.LEAN_MAX_DEG, lean)) * D2R;
     // Jump: hold = crouch and charge, release = pop
@@ -935,7 +941,7 @@ function createSim(opts = {}) {
     if (!sim.jumpIn && sim.t - sim._popAsk > A.POP_BUFFER) sim.charge = 0;
   }
   function arcadeHold(dt, F) {              // the handle slips when the line pulls too hard for too long, and a hard pull tips him over
-    const R = sim.rider, L = sim.line, lim = A.GRIP_N * (sim.grab.reach > 0.3 ? A.GRIP_ONE : 1) * sim.looseGrip(), over = F / lim - 1;
+    const R = sim.rider, L = sim.line, over = sim.strain(F) - 1;
     sim._gripF = over > 0 ? Math.max(sim._gripF, F) : sim.grip === 1 ? 0 : sim._gripF;                     // largest pull of this overload
     sim.grip = Math.max(0, Math.min(1, sim.grip + (over > 0 ? -over / A.GRIP_T : A.GRIP_BACK) * dt));
     const fall = (kind, why) => { L.attached = false; sim.out.fall = why; emit('fall', { kind, why, F: sim._gripF, lean: R.phi / D2R, corner: cornerDist(), snapped: sim.t - sim._slackT < 1.5, inside: sim._loose > P.SLACK_FROM }); };
@@ -943,6 +949,7 @@ function createSim(opts = {}) {
     else if (sim._sink > P.SINK_T) fall('sink', 'Sank: the rope was slack and he lost his speed');
     else if (Math.abs(R.phi) > A.LEAN_FALL * D2R) fall('lean', `Pulled over: lean ${(R.phi / D2R).toFixed(0)}°`);
   }
+  sim.strain = (F = sim.line.F) => sim.arcade ? F / (sim.arcade.GRIP_N * (sim.grab.reach > 0.3 ? sim.arcade.GRIP_ONE : 1) * sim.looseGrip()) : 0;   // pull as a share of what he can hold (arcade)
   sim.gripLeft = () => sim.grip * sim.looseGrip();   // for the grip bar
   // Along the cable from the carrier to the nearest wheel (m, + = ahead)
   function cornerDist() { let b = Infinity; for (const p of path.pieces) if (p.kind !== 'line') for (const o of [0, path.length, -path.length]) { const d = p.s0 + o - sim.carrier.s % path.length; if (Math.abs(d) < Math.abs(b)) b = d; } return b; }
@@ -1016,7 +1023,7 @@ function createSim(opts = {}) {
     const C = sim.carrier, back = A ? A.RESPAWN_BACK : 17.5, a = pathAt(path, C.s - back), yaw = Math.atan2(C.y - a.y, C.x - a.x), V = sim.cableSpeed, old = sim.rider;
     for (const k of Object.keys(old)) old[k] = 0;
     Object.assign(old, { x: a.x, y: a.y, z: -0.05, vx: Math.cos(yaw) * V, vy: Math.sin(yaw) * V, psi: yaw, theta: 0.05, tau: 0.1, leg: P.LEG_NOM });
-    Object.assign(sim, { jump: null, windup: 0, switchStance: false, leanCmd: 0, legCmd: P.LEG_NOM, legCmdIn: P.LEG_NOM, strokeMax: P.ARM_TRAVEL, charge: 0, grip: 1, _gripF: 0, _hardT: -9, _slackT: -9, _loose: 0, _sink: 0, bal: 0, balV: 0,
+    Object.assign(sim, { jump: null, windup: 0, switchStance: false, leanCmd: 0, legCmd: P.LEG_NOM, legCmdIn: P.LEG_NOM, strokeMax: P.ARM_TRAVEL, charge: 0, grip: 1, _gripF: 0, _hardT: -9, _slackT: -9, _loose: 0, _sink: 0, _steerT: 0, bal: 0, balV: 0,
       _popAsk: -9, _railS: null, _slipOb: null, _slide: 0, _align: false, _onRail: false, _rail: null, _railRun: null, _thRef: undefined, _phiRef: undefined, _cop: 0, _onDock: false, _IzzPrev: null });
     sim.grab = { type: 0, reach: 0 }; Object.assign(sim.line, { attached: true, over: 0 }); sim.out.fall = ''; sim.out.contact = '';
     for (const ob of sim.obs) ob.inContact = false;

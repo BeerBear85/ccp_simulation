@@ -2,7 +2,7 @@
 // Run: node --test tests/arcade.test.js
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createSim, createAutopilot, DEMO_SETTINGS, FREE_RIDE_CORNERS, FREE_RIDE_GAINS, GRABS } = require('../src/physics.js');
+const { ARCADE, createSim, createAutopilot, DEMO_SETTINGS, FREE_RIDE_CORNERS, FREE_RIDE_GAINS, GRABS } = require('../src/physics.js');
 const { createArcadeGame, SCORE, STICK, grabFor } = require('../src/arcade.js');
 const DEG = Math.PI / 180;
 
@@ -116,13 +116,13 @@ test('corners: a whole run 4-8 m outside the cable never strains the grip; doing
       s.steerIn = s.t > 5 && d < 35 && d > 6 && !s._onRail && side + 0.6 * v < out ? 1 : 0; s.step(); grip = Math.min(grip, s.gripLeft()); assert.ok(!s.events.splice(0).some(e => e.type === 'fall'), `${out} m out, wind ${wind}: fell at ${s.t.toFixed(0)} s`); }
     assert.ok(grip > 0.9, `${out} m out, wind ${wind}: grip ${grip.toFixed(2)}`);
   }
-  const late = corners(d => d < 35 && d > -5 ? 1 : 0), n = pulled(late); assert.ok(n >= 8 && n <= 16, `held through the wheel: ${n} of 18`);
-  const e = late.find(r => r.kind === 'grip'); assert.equal(e.attached, false); assert.ok(e.F > 1600, `${e.F.toFixed(0)} N`);
+  const late = corners(d => d < 35 && d > -5 ? 1 : 0), n = pulled(late); assert.ok(n >= 15, `held through the wheel: ${n} of 18`);
+  const e = late.find(r => r.kind === 'grip'); assert.equal(e.attached, false); assert.ok(e.F > 1500, `${e.F.toFixed(0)} N`);
 });
 
-// Slack in a corner: seconds slack, lowest speed and the largest pull in the 1.6 s after the rope comes tight. The grip is switched off unless `arcade` sets it
+// Slack in a corner: seconds slack, lowest speed and the largest pull in the 1.6 s after the rope comes tight. Grip and sinking are switched off unless `arcade` sets it
 function slackCorner(k, wind, key, arcade = {}) {
-  const s = createSim({ mode: 'arcade', wind, arcade: { GRIP_T: 1e9, LEAN_FALL: 1e9, ...arcade } }), at = s.path.pieces.filter(p => p.kind !== 'line')[k].s0; let slack = 0, F = 0, V = 99, tight = null;
+  const s = createSim({ mode: 'arcade', wind, arcade: { GRIP_T: 1e9, LEAN_FALL: 1e9, phys: { ...ARCADE.phys, SINK_T: 1e9 }, ...arcade } }), at = s.path.pieces.filter(p => p.kind !== 'line')[k].s0; let slack = 0, F = 0, V = 99, tight = null;
   while (s.carrier.s < at + 130 && !(tight && s.t - tight > 1.6)) {
     const d = at - s.carrier.s; s.steerIn = d < 45 ? key(d) : 0; s.step(); if (s.events.splice(0).some(e => e.type === 'fall')) break;
     if (d < 10) { if (s.line.F < 50 && !tight) { slack += 1 / 240; V = Math.min(V, s.out.V * 3.6); } else if (slack > 0.5) { tight = tight || s.t; F = Math.max(F, s.line.F); } }
@@ -173,9 +173,20 @@ test('realistic: good technique with the buttons and 0.25 s reaction time stays 
 
 test('grip: more tolerance than the realistic 1.3 kN limit, less with one hand, and it comes back', () => {
   const last = (F, grab = 0) => { const s = open(), A = s.arcade, over = F / (A.GRIP_N * (grab ? A.GRIP_ONE : 1)) - 1; return over > 0 ? A.GRIP_T / over : Infinity; };
-  assert.equal(last(1550), Infinity); assert.ok(last(2000) > 0.6 && last(3000) > 0.2 && last(3000) < 0.4); assert.ok(last(1550, 1) < 1);
+  assert.equal(last(1480), Infinity); assert.ok(last(2000) > 0.1 && last(2000) < 0.3 && last(3000) > 0.045 && last(3000) < 0.1); assert.ok(last(1480, 1) < 0.5);
   { const s = open(); run(s, 6); s.rider.vx = 12; run(s, 0.3); let n = 0; run(s, 6, q => { q.rider.vx = Math.max(q.rider.vx, 10); if (q.line.F < 50) n++; }); assert.ok(n > 240, 'slack on a straight'); assert.equal(s.gripLeft(), 1, 'faster than the cable: he stands well'); }
   const s = open(); run(s, 6); s.grip = 0.3; run(s, 1); assert.ok(s.grip > 0.95, `back to ${s.grip.toFixed(2)}`); s.grip = 0; run(s, 0.1); assert.equal(s.line.attached, true, 'an empty bar alone is no fall');
+});
+
+// On a long straight: an edge held on gets harder until the line takes the handle; a normal cut never does (user, 23 Dec 2026)
+test('holding the edge on a straight costs the handle after about 3-4 s, with a warning first; a 2.5 s cut does not', () => {
+  const cut = (dir, hold) => { const s = open(), g = createArcadeGame(s); let warned = null, fell = null, top = 0; run(s, 8);
+    for (let i = 0; i < 240 * 9 && fell === null; i++) { const t = i / 240; s.steerIn = t < hold ? dir : 0; s.step(); top = Math.max(top, s.line.F); if (warned === null && /Let go/.test(g.lineHint())) warned = t; if (s.events.splice(0).some(e => e.kind === 'grip')) fell = t; }
+    return { warned, fell, top }; };
+  for (const dir of [1, -1]) {
+    assert.equal(cut(dir, 2.5).fell, null, `${dir}: 2.5 s`); const r = cut(dir, 9);
+    assert.ok(r.fell > 2.8 && r.fell < 4.8, `${dir}: lost after ${r.fell} s, ${r.top.toFixed(0)} N`); assert.ok(r.warned !== null && r.fell - r.warned > 0.3, `${dir}: warned at ${r.warned}, lost at ${r.fell}`);
+  }
 });
 
 test('the advice before a corner is worth following', () => {
@@ -206,8 +217,9 @@ test('score: combos multiply, are banked on the water, and are lost when he slid
   assert.equal(game.rails.slow, 1); assert.equal(msgs.at(-1).kind, 'slow');
 });
 
-test('a run is one lap and ends with a result, also for a rider who does nothing', () => {
-  const s = createSim({ mode: 'arcade' }); let ended = 0; const game = createArcadeGame(s, { onEnd: () => ended++ });
-  for (let i = 0; i < 240 * 100 && game.state === 'ride'; i++) { s.step(); game.tick(1 / 240); }
-  assert.equal(game.state, 'over'); assert.equal(ended, 1); assert.ok(s.t > 55 && s.t < 75, `${s.t.toFixed(0)} s`);
+for (const laps of [1, 3]) test(`a run of ${laps} lap${laps > 1 ? 's' : ''} ends 32 m past the start line with a result, also for a rider who does nothing`, () => {
+  const s = createSim({ mode: 'arcade' }), L = s.path.length, seen = new Set(); let ended = 0; const game = createArcadeGame(s, { onEnd: () => ended++ }); game.laps = laps;
+  for (let i = 0; i < 240 * 100 * laps && game.state === 'ride'; i++) { s.step(); game.tick(1 / 240); seen.add(game.lap); if (game.state === 'ride') assert.ok(game.progress < 1.001); }
+  assert.equal(game.state, 'over'); assert.equal(ended, 1); assert.deepEqual([...seen], [1, 2, 3].slice(0, laps));
+  assert.ok(s.carrier.s >= laps * L + 32 && s.carrier.s < laps * L + 60, `${(s.carrier.s - laps * L).toFixed(0)} m past the line`);
 });

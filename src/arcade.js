@@ -1,4 +1,4 @@
-/* Arcade game layer: score, combos, one-lap run, and the on-screen display.
+/* Arcade game layer: score, combos, a run of one or more laps, and the on-screen display.
  * The riding itself (steering, jump, balance, sliding off a rail) is the arcade mode of physics.js; this file only reads
  * sim.events and sim state, so createArcadeGame runs headless in Node (tests/arcade.test.js).
  * All points are game tuning. */
@@ -13,11 +13,11 @@ const CCP_ARCADE = (() => {
     bankAfter: 0.8,                                                      // s on the water before the combo is banked: jump again sooner to keep it going
   };
   const GRAB_NAMES = { 1: 'Nose', '-1': 'Tail', 2: 'Indy', 3: 'Melon', 4: 'Mute', 5: 'Stalefish', 6: 'Method' };
-  const RUN = { respawnAfter: 1.5, afterLap: 12 };                       // s, m past the start line
+  const RUN = { respawnAfter: 1.5, afterLap: 32, maxLaps: 10 };          // s, m past the start line after the last lap (12 until 23 Dec 2026)
   // Warning before a wheel: from `from` m before it, when he is heading for more than `wide` m outside the cable there
   // (more than `far`: he must also cut back, and is told from `early` m when he already is that far out)
-  // Inside of `inside` m the rope goes slack, he loses speed and it snaps tight; about 5–12 m outside is the smooth way round
-  const CORNER = { from: 18, early: 32, wide: 6, far: 10, inside: 0, outBy: 7 };
+  // Less than `inside` m outside the cable the rope goes slack, he loses speed and it snaps tight; about 4–10 m outside is the smooth way round
+  const CORNER = { from: 18, early: 32, wide: 6, far: 10, inside: 3, outBy: 10 };
   const kmh = v => Math.round(v * 3.6);
 
   /* Trick stick: x to the right, y forward (both −1 … 1), seen from behind the rider. The hand goes where the stick points: forward = nose,
@@ -32,12 +32,12 @@ const CCP_ARCADE = (() => {
   }
 
   function createArcadeGame(sim, opts = {}) {
-    const game = { score: 0, combo: null, state: 'ride', falls: 0, handle: 0, rails: { hit: 0, made: 0, slow: 0, balance: 0 }, best: null, tricks: 0, progress: 0,
+    const game = { score: 0, combo: null, state: 'ride', falls: 0, handle: 0, rails: { hit: 0, made: 0, slow: 0, balance: 0 }, best: null, tricks: 0, progress: 0, laps: 1, lap: 1,
       onMessage: opts.onMessage || (() => {}), onEnd: opts.onEnd || (() => {}) };
     let tFall = null, tWater = 0;
     const say = (kind, title, sub = '') => game.onMessage({ kind, title, sub, t: sim.t });
     game.reset = () => {
-      Object.assign(game, { score: 0, combo: null, state: 'ride', falls: 0, handle: 0, rails: { hit: 0, made: 0, slow: 0, balance: 0 }, best: null, tricks: 0, progress: 0 });
+      Object.assign(game, { score: 0, combo: null, state: 'ride', falls: 0, handle: 0, rails: { hit: 0, made: 0, slow: 0, balance: 0 }, best: null, tricks: 0, progress: 0, lap: 1 });
       tFall = null; tWater = 0; sim.events.length = 0;
     };
     function add(name, points) {
@@ -94,8 +94,8 @@ const CCP_ARCADE = (() => {
       if (tFall !== null && sim.t - tFall > RUN.respawnAfter) { sim.respawn(); sim.events.length = 0; tFall = null; tWater = 0; }
       const riding = sim.line.attached && !sim.jump && !sim._onRail && !sim._railS;
       if (game.combo) { tWater = riding ? tWater + dt : 0; if (tWater > SCORE.bankAfter) { bank(); tWater = 0; } }
-      const L = sim.path.length; game.progress = Math.min(1, sim.carrier.s / (L + RUN.afterLap));
-      if (sim.carrier.s > L + RUN.afterLap && !game.combo && riding) { game.state = 'over'; game.onEnd(game); }
+      const L = sim.path.length, end = game.laps * L + RUN.afterLap; game.progress = Math.min(1, sim.carrier.s / end); game.lap = Math.min(game.laps, Math.floor(Math.max(0, sim.carrier.s) / L) + 1);
+      if (sim.carrier.s > end && !game.combo && riding) { game.state = 'over'; game.onEnd(game); }
     };
     // What to do about the line right now: '' or a short instruction. The wheels all turn left, so the outside is to the right.
     game.lineHint = () => {
@@ -112,7 +112,7 @@ const CCP_ARCADE = (() => {
       }
       if (sim.steerIn > 0 && (d <= 1 && d > -20 && sim.line.F < 50 || sim.looseGrip() < 1)) return 'Slack rope: let go of ▶';
       if (sim.looseGrip() < 1 && sim.line.F < 50) return 'Slack rope: it will snap tight!';
-      return sim.line.F > sim.arcade.GRIP_N ? sim.steerIn ? `Let go of ${sim.steerIn > 0 ? '▶' : '◀'}` : 'Hold on' : '';
+      return sim.t > 4 && sim.strain() > sim.arcade.GRIP_WARN ? sim.steerIn ? `Let go of ${sim.steerIn > 0 ? '▶' : '◀'}` : 'Hold on' : '';
     };
     // The feature the rider is heading for: { ob, dist (m to its start), need (m/s, rails only), ok }
     game.next = () => {
@@ -135,10 +135,10 @@ const CCP_ARCADE = (() => {
   /* ---------- Browser part ---------- */
   function setupUI({ view, sim, onRestart, onPause, onMenu }) {
     const $ = id => document.getElementById(id), root = $('arcade');
-    const el = Object.fromEntries(['arcScore', 'arcCombo', 'arcLap', 'arcSpeed', 'arcSpeedV', 'arcNext', 'arcNeed', 'arcNeedMark', 'arcFill', 'arcMsg', 'arcBal', 'arcNeedle', 'arcPull', 'arcGrip', 'arcGripFill', 'arcGripText', 'arcStick', 'arcKnob', 'arcStickName', 'arcCard', 'arcCardTitle', 'arcCardBody',
+    const el = Object.fromEntries(['arcScore', 'arcCombo', 'arcLap', 'arcLapNo', 'arcSpeed', 'arcSpeedV', 'arcNext', 'arcNeed', 'arcNeedMark', 'arcFill', 'arcMsg', 'arcBal', 'arcNeedle', 'arcPull', 'arcGrip', 'arcGripFill', 'arcGripText', 'arcStick', 'arcKnob', 'arcStickName', 'arcCard', 'arcCardTitle', 'arcCardBody',
       'arcAgain', 'arcResume', 'arcToMenu', 'arcPause', 'arcTip'].map(k => [k, $(k)]));
-    let msgT = 0, best = 0, wasStrained = false;
-    try { best = +localStorage.getItem('ccpArcadeBest') || 0; } catch (e) {}
+    let msgT = 0, best = 0, wasStrained = false, pull = 0;
+    const bestKey = () => 'ccpArcadeBest' + (game.laps > 1 ? game.laps : '');   // more laps give more points, so each length has its own best score
     const input = { left: 0, right: 0, jump: 0 };
     const ui = { active: false, input };
     const game = ui.game = createArcadeGame(sim, {
@@ -150,12 +150,12 @@ const CCP_ARCADE = (() => {
         if (['slow', 'fall', 'slip', 'pulled'].includes(m.kind)) navigator.vibrate?.(60);
       },
       onEnd(g) {
-        const record = g.score > best; if (record) { best = g.score; try { localStorage.setItem('ccpArcadeBest', String(best)); } catch (e) {} }
-        const r = g.rails, rows = [['Best', best.toLocaleString('en')], ['Best combo', g.best ? `${g.best.names} · ${g.best.total.toLocaleString('en')}` : '–'], ['Rails made', `${r.made} of ${r.hit}`], ['Wipeouts', g.falls]];
+        const record = g.score > best; if (record) { best = g.score; try { localStorage.setItem(bestKey(), String(best)); } catch (e) {} }
+        const r = g.rails, rows = [[g.laps > 1 ? `Best, ${g.laps} laps` : 'Best', best.toLocaleString('en')], ['Best combo', g.best ? `${g.best.names} · ${g.best.total.toLocaleString('en')}` : '–'], ['Rails made', `${r.made} of ${r.hit}`], ['Wipeouts', g.falls]];
         const tip = g.handle > r.slow ? `The rope took you ${g.handle} time${g.handle > 1 ? 's' : ''}. Go out a little before each wheel, and let go of ▶ a second before the trolley is there.`
           : r.slow ? `Speed cost you ${r.slow} rail${r.slow > 1 ? 's' : ''}. Cut out late and hard, and hit the rail while you are still fast.`
           : r.balance ? 'Balance: small taps against the tilt, before the needle is far out.' : !r.hit ? 'Next run: aim for a rail. The arrow shows the one ahead.' : 'Jump again within a second of landing to keep a combo going.';
-        card(record ? 'New best!' : 'Lap done', g.score, rows, tip, false);
+        card(record ? 'New best!' : g.laps > 1 ? `${g.laps} laps done` : 'Lap done', g.score, rows, tip, false);
         onPause(true);
       },
     });
@@ -167,6 +167,8 @@ const CCP_ARCADE = (() => {
       if (tip) add('p', 'arc-cardtip', tip);
       el.arcResume.hidden = !paused; el.arcCard.hidden = false; (paused ? el.arcResume : el.arcAgain).focus({ preventScroll: true });
     }
+    ui.setLaps = n => { game.laps = Math.max(1, Math.min(RUN.maxLaps, Math.round(n) || 1)); best = 0; try { best = +localStorage.getItem(bestKey()) || 0; } catch (e) {} };
+    ui.setLaps(1);
     ui.paused = () => !el.arcCard.hidden;
     ui.pause = () => { if (ui.paused()) return; card('Paused', null, [], matchMedia('(pointer: coarse)').matches ? 'Water: ◀ ▶ cut across. Air: ◀ ▶ spin, stick grabs: forward nose, back tail, sideways the edge on that side. Rail: ◀ ▶ balance, stick sideways for a boardslide.'
       : '← → cut, spin and balance · Space hold and release to jump · W nose, S tail, Z indy, X melon, C mute, V stalefish, B method · on a rail: boardslide · R restart', true); onPause(true); };
@@ -244,7 +246,7 @@ const CCP_ARCADE = (() => {
       const c = game.combo, V = Math.hypot(sim.rider.vx, sim.rider.vy) * 3.6, now = performance.now();
       set(el.arcScore, game.score.toLocaleString('en'));
       el.arcCombo.hidden = !c; if (c) set(el.arcCombo, `${c.base.toLocaleString('en')} × ${c.items.length}`);
-      el.arcLap.style.setProperty('--p', game.progress.toFixed(4));
+      el.arcLap.style.setProperty('--p', game.progress.toFixed(4)); el.arcLapNo.hidden = game.laps < 2; if (game.laps > 1) set(el.arcLapNo, `Lap ${game.lap}/${game.laps}`);
       // Speed, and what the next rail needs
       const n = game.next(), S = sim._railS, lo = 15, hi = 50, pct = v => Math.max(0, Math.min(100, (v - lo) / (hi - lo) * 100));
       set(el.arcSpeedV, String(Math.round(V))); el.arcFill.style.width = pct(V) + '%';
@@ -262,10 +264,11 @@ const CCP_ARCADE = (() => {
       if (onRail) {
         const p = project(); el.arcBal.style.transform = `translate(${p.x.toFixed(0)}px, ${p.y.toFixed(0)}px) translate(-50%, -100%)`;
         el.arcNeedle.style.transform = `rotate(${(sim.bal * 62).toFixed(1)}deg)`; el.arcBal.classList.toggle('danger', Math.abs(sim.bal) > 0.6);
-        const pull = sim._pullN || 0; set(el.arcPull, Math.abs(pull) > 0.25 ? (pull < 0 ? '◀ rope pulls' : 'rope pulls ▶') : '');
+        const side = sim._pullN || 0; set(el.arcPull, Math.abs(side) > 0.25 ? (side < 0 ? '◀ rope pulls' : 'rope pulls ▶') : '');
       }
-      // Grip: drains while the rope pulls too hard. Shown with the warning before a corner, and until it has recovered
-      const hint = ui.paused() ? '' : game.lineHint(), grip = sim.gripLeft(), strained = sim.line.attached && !onRail && (grip < 0.995 || sim.line.F > sim.arcade?.GRIP_N);
+      // Grip: falls to half as the pull nears what he can hold, and drains beyond that. Shown with the warning before a corner, and until it has recovered
+      pull += (Math.min(2, sim.strain()) - pull) * 0.35; const warn = sim.arcade ? sim.arcade.GRIP_WARN : 1;
+      const hint = ui.paused() ? '' : game.lineHint(), grip = sim.gripLeft() * (1 - 0.5 * Math.max(0, Math.min(1, (pull - warn) / (1 - warn)))), strained = sim.line.attached && !onRail && grip < 0.995;
       el.arcGrip.hidden = !(strained || hint);
       if (!el.arcGrip.hidden) {
         const p = project(); el.arcGrip.style.transform = `translate(${p.x.toFixed(0)}px, ${p.y.toFixed(0)}px) translate(-50%, -100%)`;
