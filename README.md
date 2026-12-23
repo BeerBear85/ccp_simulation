@@ -33,6 +33,8 @@ All constants are in the `PHYS` block at the top of `src/physics.js`, with unit 
 
 ## Graphics
 
+- **Fixed obstacle cameras / live export**: Settings → Advanced · Obstacle cameras provides fixed side views of OA–OI, with adjustable mounts and a 4K60 Linear approximation. Export activation is independent of viewing and starts off for every camera. The local helper writes one-minute HEVC MP4s plus per-frame UTC metadata. Run `python tools/camera_server.py --output recordings` after building, then open its localhost URL. See [setup, output contract and calibration limits](docs/fixed_cameras.md).
+
 - **CopenHill**: uses the supplied `copenhill_visual_proxy.glb`, embedded in the standalone HTML with its geometry and vertex colours. See [model details and previews](docs/copenhill_model.md).
 
 - **CCP hang-around area on land**: the connecting walkway follows the 103.48 m measurement in image 9935. A simple timber terrace, black hut, pale-roof clubhouse/annexes, picnic tables, bank seating and trees follow images 9932–9936. Open with `#hang-around` for a paused overview. The local shoreline is refined around the terrace; widths, buildings and heights remain visual estimates. See `docs/start_area_model.md`.

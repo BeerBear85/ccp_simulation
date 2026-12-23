@@ -3,6 +3,7 @@
 /*__COPENHILL__*/
 /*__SURROUNDINGS__*/
 /*__DRONE__*/
+/*__FIXED_CAMERAS__*/
 /*__PHYSICS__*/
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -383,6 +384,29 @@
       <label for="chkObs">Obstacles active (contact and collision)</label><input type="checkbox" id="chkObs" checked style="accent-color:var(--accent);width:18px;height:18px">
     </section>
 
+    <details id="fixedCameras">
+      <summary>Advanced · Obstacle cameras</summary>
+      <p class="note">Fixed side views · 4K 16:9 · 60p · Linear approximation · stabilization off. Viewing a camera does not enable export.</p>
+      <label for="fixedCameraSelect">Camera to inspect</label>
+      <select id="fixedCameraSelect" aria-label="Fixed obstacle camera"></select>
+      <button id="fixedView" type="button">View camera</button>
+      <fieldset id="fixedCameraFields">
+        <legend>Fixed mount (metres above water / relative to obstacle)</legend>
+        <label>Height <input id="fixed-height" type="number" min="0.2" max="30" step="0.1"></label>
+        <label>Side distance <input id="fixed-distance" type="number" min="2" max="200" step="0.5"></label>
+        <label>Side <select id="fixed-side"><option value="1">Left of travel</option><option value="-1">Right of travel</option></select></label>
+        <label>Aim height <input id="fixed-targetHeight" type="number" min="0" max="20" step="0.1"></label>
+        <label>Aim along obstacle <input id="fixed-targetAlong" type="number" min="-50" max="50" step="0.5"></label>
+        <label>Horizontal FOV (°) <input id="fixed-horizontalFov" type="number" min="40" max="120" step="0.1"></label>
+      </fieldset>
+      <p class="note">92° horizontal FOV is an uncalibrated starting estimate. Adjust it against the physical camera. Mount and aim stay fixed throughout capture.</p>
+      <button id="fixedSave" type="button">Save camera scenario</button>
+      <label class="note">Load camera scenario <input id="fixedLoad" type="file" accept=".json,application/json"></label>
+      <fieldset><legend>Activate cameras for export (all off at startup)</legend><div id="fixedCameraActivation"></div></fieldset>
+      <div class="row"><button id="fixedExportStart" type="button" disabled>Start export</button><button id="fixedExportStop" type="button" disabled>Stop export</button></div>
+      <p id="fixedCameraStatus" class="note" role="status" aria-live="polite">Export off. Start the local camera helper to write video files.</p>
+      <p class="note">The helper writes one-minute MP4s and UTC metadata to its output folder, with up to five minutes of latency. Export uses 1× speed; pause or reset ends the session.</p>
+    </details>
     <details>
       <summary>Physics constants</summary>
       <div class="tbl"><table id="tblPhys"><thead><tr><th>Name</th><th style="text-align:right">Value</th></tr></thead><tbody></tbody></table></div>
@@ -1347,6 +1371,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 2000);
   ortho.position.set(84, 600, -18); ortho.up.set(0, 0, -1); ortho.lookAt(84, 0, -18);
   let camMode = 'follow';   // standard: følg rideren bagfra
+  let fixedCameras = null;
   const TOP_SPAN = 400; // m synligt (højeste akse)
   function setCam(mode) {
     camMode = mode;
@@ -1371,6 +1396,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
       persp.position.copy(local(-17, 24, 13)); controls.target.copy(local(-1, 2, 0.5)); controls.update();
     }
     $('scalebar').hidden = mode !== 'top';
+    document.querySelector('.scene-header h2').textContent = mode.startsWith('fixed:') ? 'Fixed camera · ' + mode.slice(6) : 'Live camera';
     resize();
   }
   $('camOrbit').onclick = () => setCam('orbit');
@@ -1384,7 +1410,9 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
 
   function resize() {
     const w = view.clientWidth, h = view.clientHeight;
-    renderer.setSize(w, h, false); sizeRefl();
+    if (fixedCameras?.busy) { renderer.setPixelRatio(1); renderer.setSize(3840, 2160, false); }
+    else { renderer.setPixelRatio(Math.min(devicePixelRatio, GFX[gfx].pr)); renderer.setSize(w, h, false); }
+    sizeRefl();
     persp.aspect = w / h; persp.updateProjectionMatrix();
     const a = w / h; let hw, hh;
     if (a >= 1) { hh = TOP_SPAN / 2; hw = hh * a; } else { hw = TOP_SPAN / 2; hh = hw / a; }
@@ -1405,7 +1433,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     else leanHold = Math.min(PHYS.LEAN_MAX_DEG, leanHold + LEAN_GROW * dt);
     return keyEdge * leanHold;
   }
-  const setPlay = p => { paused = !p; $('btnPlay').textContent = paused ? '▶ Run' : '❚❚ Pause'; $('operatorState').textContent = paused ? 'Paused' : 'Live simulation'; $('operatorState').classList.toggle('paused', paused); };
+  const setPlay = p => { paused = !p; if (paused) void fixedCameras?.stop('paused'); $('btnPlay').textContent = paused ? '▶ Run' : '❚❚ Pause'; $('operatorState').textContent = paused ? 'Paused' : 'Live simulation'; $('operatorState').classList.toggle('paused', paused); };
   $('btnPlay').onclick = () => setPlay(paused);
   /* ---------- Forside: simuleringen står stille til START ---------- */
   const cover = $('cover'), cvStage = $('cvStage');
@@ -1454,7 +1482,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   function demoTick(realDt) {
     // slow motion while airborne, eased in and out
     const want = sim.jump && sim.rider.z > 0.35 ? 0.4 : 1;
-    demo.slow += (want - demo.slow) * Math.min(1, realDt / 0.12);
+    demo.slow = fixedCameras?.active ? 1 : demo.slow + (want - demo.slow) * Math.min(1, realDt / 0.12);
     // trick and rail call-outs
     const lt = sim.out.lastTrick, lr = sim.out.lastRail;
     if (lt && lt !== demo.trick) { demo.trick = lt; const air = sim.out.lastAir;
@@ -1482,8 +1510,9 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   setPlay(false);   // Enter/Space eller klik på START starter
   $('btnStep').onclick = () => { setPlay(false); stepN(1); };
   $('btnStep24').onclick = () => { setPlay(false); stepN(24); };
-  $('selSlow').onchange = e => { timeScale = +e.target.value; };
+  $('selSlow').onchange = e => { if (fixedCameras?.active) void fixedCameras.stop('time scale changed'); timeScale = +e.target.value; };
   function resetRide() {
+    void fixedCameras?.stop('reset');
     sim.reset();
     speedGauge.reset(sim.out.V * 3.6); tensionGauge.reset(sim.line.F / 1000);
     keyEdge = keyLeg = 0; leanHold = 0; leanDir = 0; fallAt = 0; $('fallBox').hidden = true;
@@ -1673,19 +1702,27 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
         sim.legCmdIn = keyLeg > 0 ? PHYS.LEG_MAX : keyLeg < 0 ? PHYS.LEG_MIN : sim.legBase;
       }
       sim.step(); sample(); observeGauges();
+      fixedCameras?.step();
     }
   }
   let acc = 0, last = performance.now();
   function frame(now) {
     const dtRaw = (now - last) / 1000, realDt = Math.min(0.1, dtRaw); last = now; gfxWatch(dtRaw);
     if (demo) demoTick(realDt);
-    if (!paused) {
-      acc += realDt * timeScale * (demo ? demo.slow : 1);
-      let n = Math.floor(acc / PHYS.DT); acc -= n * PHYS.DT;
-      stepN(Math.min(n, 96)); // maks 0,4 s sim pr. frame
+    const capturing = fixedCameras?.active;
+    let draw = !capturing;
+    if (!paused && !fixedCameras?.starting) {
+      const dt = capturing ? dtRaw : realDt;
+      acc += dt * timeScale * (demo && !fixedCameras?.active ? demo.slow : 1);
+      // One complete sensor frame per event-loop turn lets encoding, networking
+      // and user controls run between captures, even when catching up.
+      const n = capturing ? (acc + 1e-10 >= 4 * PHYS.DT ? 4 : 0) : Math.min(Math.floor(acc / PHYS.DT), 96);
+      acc -= n * PHYS.DT; draw = draw || n > 0;
+      stepN(n); // retain the backlog: capture must never discard intermediate simulation time
     }
-    render();
-    requestAnimationFrame(frame);
+    if (draw) render();
+    if (fixedCameras?.active) setTimeout(() => frame(performance.now()), Math.max(0, (4 * PHYS.DT - acc) * 1000));
+    else requestAnimationFrame(frame);
   }
 
   const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), camOff = new THREE.Vector3();
@@ -1718,7 +1755,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     ];
     document.querySelector('#tblDiag tbody').innerHTML = rows.map(r => `<tr><th>${r[0]}</th><td>${r[1]}</td><td class="n">${r[2]}</td></tr>`).join('');
   }
-  function render() {
+  function render(captureOnly = false) {
     const gaugeNow = performance.now(), gaugeDt = Math.min(0.1, (gaugeNow - gaugeLast) / 1000); gaugeLast = gaugeNow;
     observeGauges(); speedGauge.render(gaugeDt); tensionGauge.render(gaugeDt);
     const C = sim.carrier, R = sim.rider;
@@ -1727,7 +1764,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     // rider
     const bz = Math.max(R.z, -0.25);
     rider.position.copy(V3(R.x, R.y, bz + 0.03));
-    { const tgt = controls.enabled ? controls.target : null; updateWater(tgt ? tgt.x : R.x, tgt ? -tgt.z : R.y); waterPatch.visible = camMode !== 'top'; }
+    { const tgt = !captureOnly && controls.enabled ? controls.target : null; updateWater(tgt ? tgt.x : R.x, tgt ? -tgt.z : R.y); waterPatch.visible = captureOnly || camMode !== 'top'; }
     rider.rotation.y = R.psi;
     const topView = camMode === 'top';
     headArrow.visible = topView; cableArrow.visible = false;   // kun den røde retningspil
@@ -1738,7 +1775,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
       const kpx = pxSize(V3(R.x, R.y, 0), ortho) * 55 / 9; headArrow.scale.setScalar(Math.max(0.25, kpx * 0.25)); cableArrow.scale.setScalar(Math.max(1, kpx * 0.9));   // ~55 px lang uanset zoom
       cableArrow.position.copy(V3(R.x, R.y, 0.25)); cableArrow.rotation.y = Math.atan2(C.ty, C.tx);  // kablets retning
     }
-    riderTag.position.copy(V3(R.x, R.y, bz + 4.5)); riderTag.visible = camMode !== 'follow' && camMode !== 'start' && camMode !== 'oe' && camMode !== 'drone'; for (const l of mastLabels.concat(obsTags)) l.visible = riderTag.visible;
+    riderTag.position.copy(V3(R.x, R.y, bz + 4.5)); riderTag.visible = !camMode.startsWith('fixed:') && camMode !== 'follow' && camMode !== 'start' && camMode !== 'oe' && camMode !== 'drone'; for (const l of mastLabels.concat(obsTags)) l.visible = riderTag.visible;
     boardG.rotation.set(R.phi, 0, sim.out.inWater || sim.out.air ? (sim.out.pitch || 0) : 0);   // krop+board: læn (roll) + pitch
     boardOnly.rotation.x = R.ankle || 0;                                                          // ankel-kant af boardet alene
     // line: lige i træk, hængende i slæk
@@ -1754,9 +1791,9 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     else tmpB.copy(V3(C.x - C.tx * 17, C.y - C.ty * 17, 0.3));   // sluppet håndtag slæbes efter carrier
     const dist = tmpA.distanceTo(tmpB), sag = sim.line.slack && sim.line.attached ? Math.sqrt(Math.max(0, PHYS.LINE_LENGTH ** 2 - dist ** 2)) * 0.5 : 0;
     for (let i = 0; i < LN; i++) { const u = i / (LN - 1); ropePts[i].copy(tmpA).lerp(tmpB, u); ropePts[i].y = Math.max(ropePts[i].y - sag * 4 * u * (1 - u), 0.05); }
-    const camNow = camMode === 'top' ? ortho : persp;
-    for (let i = 0; i < LN - 1; i++) { _mid.copy(ropePts[i]).add(ropePts[i + 1]).multiplyScalar(0.5); placeTube(ropeSegs[i], ropePts[i], ropePts[i + 1], Math.max(ROPE_R, 0.65 * pxSize(_mid, camNow))); }
-    placeTube(hangerM, V3(C.x, C.y, PHYS.CABLE_HEIGHT), tmpA, Math.max(0.03, 0.7 * pxSize(tmpA, camNow)));   // carrier-ophæng
+    const camNow = camMode === 'top' ? ortho : fixedCameras?.cameras.get(camMode.slice(6)) || persp;
+    for (let i = 0; i < LN - 1; i++) { _mid.copy(ropePts[i]).add(ropePts[i + 1]).multiplyScalar(0.5); placeTube(ropeSegs[i], ropePts[i], ropePts[i + 1], captureOnly ? ROPE_R : Math.max(ROPE_R, 0.65 * pxSize(_mid, camNow))); }
+    placeTube(hangerM, V3(C.x, C.y, PHYS.CABLE_HEIGHT), tmpA, captureOnly ? 0.03 : Math.max(0.03, 0.7 * pxSize(tmpA, camNow)));   // carrier-ophæng
     lineMat.color.set(sim.out.warn ? 0xf08a5d : sim.line.slack ? 0xe6edf0 : 0xe9b949);   // stram: gul, slæk: lys (synlig mod vand og himmel)
     // spor
     if (sim.t - trailT > 0.1 || trailN === 0) {
@@ -1765,6 +1802,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
       trailPos[trailN * 3] = R.x; trailPos[trailN * 3 + 1] = 0.05; trailPos[trailN * 3 + 2] = -R.y; trailN++;
       trailGeo.setDrawRange(0, trailN); trailGeo.attributes.position.needsUpdate = true;
     }
+    if (captureOnly) return;
     // kamera
     let cam = persp;
     if (controls.enabled) controls.update();
@@ -1775,10 +1813,22 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
       const cl = Math.hypot(camDir.x, camDir.y) || 1, cx = camDir.x / cl, cy = camDir.y / cl;
       camOff.copy(V3(R.x - cx * 6.5, R.y - cy * 6.5, Math.max(R.z, 0) + 2.1));
       persp.position.lerp(camOff, 0.2); persp.lookAt(V3(R.x + cx * 3, R.y + cy * 3, Math.max(R.z, 0) + 1.0));
-    } else if (camMode === 'drone') droneCam(R);
+    } else if (camMode.startsWith('fixed:')) cam = fixedCameras.cameras.get(camMode.slice(6));
+    else if (camMode === 'drone') droneCam(R);
     else cam = ortho;
     gfxFrame(cam, R, bz);
+    // Preserve the sensor's 16:9 framing on every window size with letterboxing.
+    const sensorView = camMode.startsWith('fixed:');
+    if (sensorView) {
+      const bufferSize = renderer.getSize(new THREE.Vector2()), w = bufferSize.x, h = bufferSize.y;
+      const displayAspect = view.clientWidth / view.clientHeight;
+      const width = Math.min(w, w * (16 / 9) / displayAspect), height = Math.min(h, h * displayAspect / (16 / 9));
+      renderer.setScissorTest(false); renderer.setClearColor(0x000000); renderer.clear();
+      renderer.setViewport((w - width) / 2, (h - height) / 2, width, height);
+      renderer.setScissor((w - width) / 2, (h - height) / 2, width, height); renderer.setScissorTest(true);
+    }
     renderer.render(scene, cam);
+    if (sensorView) { const size = renderer.getSize(new THREE.Vector2()); renderer.setScissorTest(false); renderer.setViewport(0, 0, size.x, size.y); }
     // HUD
     $('hudT').textContent = `t ${sim.t.toFixed(2)} s`;
     $('hudMode').textContent = (paused ? '❚❚ paused' : '▶ ' + String(timeScale) + '×');
@@ -1828,7 +1878,37 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     const fill = (leanHold / PHYS.LEAN_MAX_DEG * 100).toFixed(0) + '%';
     $('edgeL').style.setProperty('--fill', leanDir < 0 ? fill : '0%'); $('edgeR').style.setProperty('--fill', leanDir > 0 ? fill : '0%');
   }
-  window.__ccpDebug = { sim, persp, controls, setCam, startArea, surroundings, scene, renderer, operatorPanel, speedGauge, tensionGauge, hist, series };   // for automated screenshots/tests
+  fixedCameras = CCP_FIXED_CAMERAS.setup({ sim, THREE, setCam, timestep: PHYS.DT,
+    onBusyChange: () => resize(),
+    onCaptureStart: () => { acc = 0; last = performance.now(); },
+    prepareCapture: () => render(true),
+    canStart: () => coverOpen() || paused ? 'Run the simulation before starting export' : timeScale !== 1 ? 'Select 1× speed before starting export' : document.hidden ? 'Keep the simulator tab visible during export' : null,
+    captureImages: (cameras, profile, takeFrame) => {
+      const pixelRatio = renderer.getPixelRatio(), size = renderer.getSize(new THREE.Vector2());
+      const hidden = [grid, riderTag, ...mastLabels, ...obsTags, headArrow, cableArrow, trailLine].filter(o => o && o.visible);
+      const waterVisible = waterPatch.visible;
+      hidden.forEach(o => { o.visible = false; }); waterPatch.visible = true;
+      const images = [];
+      try {
+        renderer.setScissorTest(false);
+        if (pixelRatio !== 1) renderer.setPixelRatio(1);
+        if (renderer.domElement.width !== profile.width || renderer.domElement.height !== profile.height) renderer.setSize(profile.width, profile.height, false);
+        sizeRefl();
+        for (const [i, camera] of cameras.entries()) {
+          gfxFrame(camera, sim.rider, Math.max(sim.rider.z, -0.25)); renderer.render(scene, camera);
+          images.push(takeFrame ? takeFrame(renderer.domElement, i) : new Promise((resolve, reject) => {
+            try { renderer.domElement.toBlob(resolve, 'image/jpeg', 0.97); } catch (error) { reject(error); }
+          }));
+        }
+      } finally {
+        hidden.forEach(o => { o.visible = true; }); waterPatch.visible = waterVisible;
+        if (!fixedCameras?.busy) { renderer.setPixelRatio(pixelRatio); renderer.setSize(size.x, size.y, false); }
+        sizeRefl();
+      }
+      return images;
+    }
+  });
+  window.__ccpDebug = { sim, persp, controls, setCam, startArea, surroundings, scene, renderer, operatorPanel, speedGauge, tensionGauge, hist, series, fixedCameras };   // for automated screenshots/tests
   setCam(location.hash === '#oe' ? 'oe' : location.hash === '#start-area' ? 'start' : location.hash === '#hang-around' ? 'hang-around' : 'follow');
   if (['#start-area', '#oe', '#hang-around'].includes(location.hash)) { startSim(); setPlay(false); }
   if (location.hash === '#flyby') startDemo();

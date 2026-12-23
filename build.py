@@ -14,6 +14,7 @@ frag=t.replace('/*__PHYSICS__*/',p).replace('/*__START_AREA__*/',area).replace('
 frag=frag.replace('/*__OPERATOR__*/',operator).replace('/*__OPERATOR_CSS__*/',operator_css)
 frag=frag.replace('/*__SURROUNDINGS__*/',surroundings)
 frag=frag.replace('/*__DRONE__*/',open(os.path.join(root,'src','drone.js'), encoding='utf-8').read())
+frag=frag.replace('/*__FIXED_CAMERAS__*/',open(os.path.join(root,'src','fixed_cameras.js'), encoding='utf-8').read())
 hill=base64.b64encode(open(os.path.join(root,'src','copenhill_visual_proxy.glb'),'rb').read()).decode('ascii')
 frag=frag.replace('/*__COPENHILL__*/',"const COPENHILL_GLB='"+hill+"';\n"+open(os.path.join(root,'src','copenhill.js'), encoding='utf-8-sig').read())
 os.makedirs(os.path.join(root,'dist'),exist_ok=True)

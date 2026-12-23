@@ -1,6 +1,7 @@
 node_modules/
 __pycache__/
 *.pyc
+recordings/
 .DS_Store
 Thumbs.db
 Claude outputs/

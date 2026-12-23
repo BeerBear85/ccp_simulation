@@ -103,3 +103,16 @@ html, body { width: 100%; min-width: 0; overflow: hidden; }
   .instruments { gap: 8px; }
   .control-label { width: 40px; }
 }
+/* The camera setup lives inside Settings, behind a closed Advanced disclosure. */
+#fixedCameras { margin-top: 14px; }
+#fixedCameras fieldset { min-width: 0; margin: 12px 0; padding: 10px; border: 1px solid var(--rule); border-radius: 6px; }
+#fixedCameras legend { font-size: 12px; color: var(--muted, #9eb1ba); }
+#fixedCameraFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+#fixedCameraFields label { display: grid; gap: 4px; font-size: 12px; }
+#fixedCameraFields input, #fixedCameraFields select, #fixedCameraSelect { width: 100%; min-width: 0; box-sizing: border-box; }
+#fixedCameraFields input[type="number"] { padding: 7px 8px; border: 1px solid var(--rule); border-radius: 4px; background: var(--panel-2); color: var(--ink); font: inherit; }
+#fixedCameraSelect { margin: 6px 0; }
+#fixedCameraActivation { display: flex; flex-wrap: wrap; gap: 10px 16px; }
+#fixedCameraActivation label { white-space: nowrap; }
+#fixedCameras input[type="file"] { display: block; max-width: 100%; margin-top: 6px; }
+#fixedCameras .note { overflow-wrap: anywhere; }
