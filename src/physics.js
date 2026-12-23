@@ -37,7 +37,20 @@ const PHYS = {
   LINE_MASS_PM: 0.04,    // kg/m   rope mass per metre (floating PE rope Ø8–10 mm ≈ 0.03–0.05 kg/m). The rope sags under its own weight:
                          //        extra length (L − d) ≈ w⊥²·d³/(24 T²) (parabolic catenary), so it comes taut smoothly instead of at once. Assumed
   LINE_CF_MAX:  700,     // N      maks. dæmpningskraft: armene giver efter ved et ryk (kraftbegrænset). Antaget
-  RELEASE_N:    1500,    // N      default release limit: above this the rider loses the cable (= fall). Adjustable in the UI (0.8–3 kN). Source: user; deep-water start loads 2.0–2.5 BW (Runciman 2011, PMC case study)
+  RELEASE_N:    1300,    // N      default release limit: above this the rider loses the cable (= fall). Adjustable in the UI (0.8–3 kN). Lowered from 1.5 kN by the user, 23 Dec 2026. Source: user; deep-water start loads 2.0–2.5 BW (Runciman 2011, PMC case study)
+  START_GRIP:   1.25,    // –      … × this on the start dock and for the first 6 s: he is braced for that pull. Assumed
+  // A slack rope: the rider loses his speed, stands badly over the board and cannot hold as much when it snaps tight (user, 23 Dec
+  // 2026: he let go at far too high a pull after a slack rope). `loose` (s) grows while the rope is slack: with the speed he has
+  // lost (not at all above 90 % of the cable speed, fully below 55 %) and with the rope in the water (× 1 at SLACK_GAP, at most
+  // × 2). It falls SLACK_BACK times as fast when the rope pulls again. From SLACK_FROM to SLACK_FULL the limit goes down to
+  // × SLACK_GRIP. Assumed
+  SLACK_GAP:    2.0,     // m      handle this much closer to the carrier than the rope is long
+  SLACK_FROM:   0.3,     // s
+  SLACK_FULL:   1.2,     // s
+  SLACK_GRIP:   0.5,     // –
+  SLACK_BACK:   1.0,     // –
+  SINK_V:       2.2,     // m/s    slower than this on a slack rope the board carries nothing (planing starts around 10 km/h) …
+  SINK_T:       1.0,     // s      … and after this long he has sunk. Assumed
   RELEASE_TIME: 0.03,    // s      time above the limit before the handle is lost (filters single-step spikes). Assumed
   WARN_FRAC:    0.80,    // –      UI warning at 80 % of the release limit. Assumed
 
@@ -232,7 +245,9 @@ const GRABS = { 1: 'Nose grab', '-1': 'Tail grab', 2: 'Indy', 3: 'Melon', 4: 'Mu
  * ===================================================================== */
 const ARCADE = {
   // Constants of PHYS replaced while the arcade mode is on
-  phys: { CARVE_SLIP: 0.5, LEAN_RATE_DEG: 240, FALL_DEG: 999, PITCH_FALL_BACK: 999, PITCH_FALL_FWD: 999, BOTTOM_OUT_V: 99, LAND_VZ_MAX: 99 },
+  phys: {
+    SLACK_FROM: 0.8, SLACK_FULL: 1.6, SLACK_GRIP: 0.3, SLACK_BACK: 0.7, SINK_V: 2.8, SINK_T: 1,   // slack rope: a little later than in the realistic mode
+    CARVE_SLIP: 0.5, LEAN_RATE_DEG: 240, FALL_DEG: 999, PITCH_FALL_BACK: 999, PITCH_FALL_FWD: 999, BOTTOM_OUT_V: 99, LAND_VZ_MAX: 99 },
   // Steering on the water: ←/→ ask for a heading relative to the cable; letting go rides straight along the cable
   STEER_DEG: 32,         // °      heading off the cable direction with the key held
   STEER_KP: 1.7,         // 1/s    heading error → turn rate
@@ -241,16 +256,12 @@ const ARCADE = {
   CHORD: 18,             // m      "along the cable" = the chord of the cable over the rope's length, so corners turn smoothly
   BODY_W: 9,             // rad/s  how quickly the body is brought upright in the air and on features
   // Holding on and staying up (user, 23 Dec 2026: he must be able to fall in the corners, with a little more tolerance than
-  // the realistic mode, which lets go at 1.5 kN after 0.03 s). The grip runs from 1 to 0 while the line pulls more than
+  // the realistic mode, which lets go at 1.3 kN after 0.03 s). The grip runs from 1 to 0 while the line pulls more than
   // GRIP_N: grip' = −(F/GRIP_N − 1)/GRIP_T, so 2 kN can be held for about 0.8 s and 3 kN for 0.25 s.
   GRIP_N: 1600,          // N      line force he can hold for good
   GRIP_T: 0.2,           // s      time to lose the handle at twice GRIP_N
   GRIP_BACK: 0.8,        // 1/s    recovery below GRIP_N
   GRIP_ONE: 0.75,        // –      one hand on the handle (grab): GRIP_N × this
-  SNAP_AFTER: 1.5,       // s      a rope that went slack round a wheel for longer than this catches him off balance when it snaps tight,
-  SNAP_FULL: 5,          // s      fully so after this long:
-  SNAP_N: 0.4,           // –      he can then hold only GRIP_N × this (the grip still takes time to go, see GRIP_T) …
-  SNAP_FOR: 1.2,         // s      … for this long
   LEAN_FALL: 75,         // °      tipped over by the line beyond this lean (realistic mode: 72) …
   LEAN_PULL: 1200,       // N      … if it pulled harder than this within the last 0.3 s; otherwise he stops at
   PHI_MAX: 50,           // °      this lean and stays up
@@ -617,6 +628,15 @@ function createSim(opts = {}) {
     startMode: opts.startMode === 'jump' ? 'jump' : 'slide', releaseN: opts.releaseN ?? P.RELEASE_N,
   };
   sim.chop = buildChop(P, sim.wind);
+  // Slack rope: seconds off balance (sim._loose), the share of his grip that is left, and how long he has been too slow to float on the board
+  function slackRope(dt, F) {
+    const slack = F < 50 && sim.line.attached && !sim._onDock && sim.t > 6 && !sim.jump, V = Math.hypot(sim.rider.vx, sim.rider.vy);
+    if (F < 50) sim._slackT = sim.t;
+    if (slack) sim._loose = Math.min(P.SLACK_FULL + 1, sim._loose + dt * Math.max(0, Math.min(1, (0.9 - V / sim.cableSpeed) / 0.35)) * Math.max(0, Math.min(2, -sim.line.stretch / P.SLACK_GAP)));
+    else if (!sim.jump) sim._loose = Math.max(0, sim._loose - P.SLACK_BACK * dt);
+    sim._sink = slack && V < P.SINK_V ? sim._sink + dt : 0;
+  }
+  sim.looseGrip = () => 1 - (1 - P.SLACK_GRIP) * Math.max(0, Math.min(1, (sim._loose - P.SLACK_FROM) / (P.SLACK_FULL - P.SLACK_FROM)));
   // Mode: 'realistic' (default, the validated model) or 'arcade'. Switching is allowed mid-ride.
   let A = null;
   const realistic = Object.fromEntries(Object.keys(ARCADE.phys).map(k => [k, P[k]]));
@@ -625,7 +645,7 @@ function createSim(opts = {}) {
     A = m === 'arcade' ? { ...ARCADE, ...opts.arcade } : null;
     Object.assign(P, realistic, A ? A.phys : null);
     sim.mode = A ? 'arcade' : 'realistic'; sim.arcade = A; sim.events.length = 0;
-    Object.assign(sim, { steerIn: 0, jumpIn: false, grip: 1, _gripF: 0, _hardT: -9, _slackT: -9, _slackFor: 0, _snap: { t: -9, slow: false, hold: 1 }, bal: 0, balV: 0, charge: 0, _railS: null, _slipOb: null, _slide: 0, _align: false });
+    Object.assign(sim, { steerIn: 0, jumpIn: false, grip: 1, _gripF: 0, _hardT: -9, _slackT: -9, _loose: 0, _sink: 0, bal: 0, balV: 0, charge: 0, _railS: null, _slipOb: null, _slide: 0, _align: false });
   };
   const emit = (type, data) => { sim.events.push({ type, t: sim.t, ...data }); if (sim.events.length > 64) sim.events.shift(); };
   // Start dock geometry: u along the carpet axis (0 = centre), v across; surface height h(u)
@@ -680,7 +700,7 @@ function createSim(opts = {}) {
     // Sole owner of run state: construction and reset use this same path.
     // Replace records so fields added during stepping cannot survive reset.
     Object.assign(sim, {
-      t: 0, leanCmdIn: 0, leanCmd: 0, spinIn: 0, grabIn: 0,
+      t: 0, leanCmdIn: 0, leanCmd: 0, spinIn: 0, grabIn: 0, _loose: 0, _sink: 0, _slackT: -9,
       rider: { x, y, z, vx: 0, vy: 0, vz: 0, r: 0, phi: 0, p: 0, leg, legv: 0, ankle: 0, tau: 0.1, arm: 0, psi: psi0, theta: 0.05, q: 0, hOff: 0, swing: 0 },
       carrier: { s: 0, x: 0, y: 0, z: P.CABLE_HEIGHT, vx: 0, vy: 0, tx: 1, ty: 0 },
       cable: { dL: 0, dZ: 0, vL: 0, vZ: 0, f: [0, 0, 0], k: 0, a: 0, Ls: 0, s0: 0 },
@@ -915,19 +935,15 @@ function createSim(opts = {}) {
     if (!sim.jumpIn && sim.t - sim._popAsk > A.POP_BUFFER) sim.charge = 0;
   }
   function arcadeHold(dt, F) {              // the handle slips when the line pulls too hard for too long, and a hard pull tips him over
-    const R = sim.rider, L = sim.line, snap = sim._snap, lim = A.GRIP_N * (sim.grab.reach > 0.3 ? A.GRIP_ONE : 1) * (sim.t - snap.t < A.SNAP_FOR ? snap.hold : 1), over = F / lim - 1;
+    const R = sim.rider, L = sim.line, lim = A.GRIP_N * (sim.grab.reach > 0.3 ? A.GRIP_ONE : 1) * sim.looseGrip(), over = F / lim - 1;
     sim._gripF = over > 0 ? Math.max(sim._gripF, F) : sim.grip === 1 ? 0 : sim._gripF;                     // largest pull of this overload
     sim.grip = Math.max(0, Math.min(1, sim.grip + (over > 0 ? -over / A.GRIP_T : A.GRIP_BACK) * dt));
-    // How long the rope has been slack since the wheel (counted from 8 m before it; slack on a straight does not count);
-    // when it comes tight after SNAP_AFTER: how much he can still hold, and whether he had lost his speed
-    if (F < 50) { sim._slackT = sim.t; if (sim._slackFor > 0) sim._slackFor += dt; else { const cd = cornerDist(); if (cd < 8 && cd > -8) sim._slackFor = dt; } } else { if (sim._slackFor > A.SNAP_AFTER && !sim._onDock) sim._snap = { t: sim.t, slow: sim.out.V < 0.6 * sim.cableSpeed, hold: slackHold() }; sim._slackFor = 0; }
-    const fall = (kind, why) => { L.attached = false; sim.out.fall = why; emit('fall', { kind, why, F: sim._gripF, lean: R.phi / D2R, corner: cornerDist(), snapped: sim.t - sim._slackT < 1.5, inside: sim.t - snap.t < 1.6 && snap.slow }); };
+    const fall = (kind, why) => { L.attached = false; sim.out.fall = why; emit('fall', { kind, why, F: sim._gripF, lean: R.phi / D2R, corner: cornerDist(), snapped: sim.t - sim._slackT < 1.5, inside: sim._loose > P.SLACK_FROM }); };
     if (sim.grip <= 0) fall('grip', `Lost the handle: ${(sim._gripF / 1000).toFixed(1)} kN`);
+    else if (sim._sink > P.SINK_T) fall('sink', 'Sank: the rope was slack and he lost his speed');
     else if (Math.abs(R.phi) > A.LEAN_FALL * D2R) fall('lean', `Pulled over: lean ${(R.phi / D2R).toFixed(0)}°`);
   }
-  // Share of his grip that is left if the rope snaps tight now (1 = all), and how he stands with it: for the grip bar
-  const slackHold = () => 1 - (1 - A.SNAP_N) * Math.max(0, Math.min(1, (sim._slackFor - A.SNAP_AFTER) / (A.SNAP_FULL - A.SNAP_AFTER)));
-  sim.gripLeft = () => !A ? 1 : sim.grip * (sim._slackFor > 0 ? slackHold() : sim.t - sim._snap.t < A.SNAP_FOR ? sim._snap.hold : 1);
+  sim.gripLeft = () => sim.grip * sim.looseGrip();   // for the grip bar
   // Along the cable from the carrier to the nearest wheel (m, + = ahead)
   function cornerDist() { let b = Infinity; for (const p of path.pieces) if (p.kind !== 'line') for (const o of [0, path.length, -path.length]) { const d = p.s0 + o - sim.carrier.s % path.length; if (Math.abs(d) < Math.abs(b)) b = d; } return b; }
   sim.cornerDist = cornerDist;
@@ -1000,7 +1016,7 @@ function createSim(opts = {}) {
     const C = sim.carrier, back = A ? A.RESPAWN_BACK : 17.5, a = pathAt(path, C.s - back), yaw = Math.atan2(C.y - a.y, C.x - a.x), V = sim.cableSpeed, old = sim.rider;
     for (const k of Object.keys(old)) old[k] = 0;
     Object.assign(old, { x: a.x, y: a.y, z: -0.05, vx: Math.cos(yaw) * V, vy: Math.sin(yaw) * V, psi: yaw, theta: 0.05, tau: 0.1, leg: P.LEG_NOM });
-    Object.assign(sim, { jump: null, windup: 0, switchStance: false, leanCmd: 0, legCmd: P.LEG_NOM, legCmdIn: P.LEG_NOM, strokeMax: P.ARM_TRAVEL, charge: 0, grip: 1, _gripF: 0, _hardT: -9, _slackT: -9, _slackFor: 0, _snap: { t: -9, slow: false, hold: 1 }, bal: 0, balV: 0,
+    Object.assign(sim, { jump: null, windup: 0, switchStance: false, leanCmd: 0, legCmd: P.LEG_NOM, legCmdIn: P.LEG_NOM, strokeMax: P.ARM_TRAVEL, charge: 0, grip: 1, _gripF: 0, _hardT: -9, _slackT: -9, _loose: 0, _sink: 0, bal: 0, balV: 0,
       _popAsk: -9, _railS: null, _slipOb: null, _slide: 0, _align: false, _onRail: false, _rail: null, _railRun: null, _thRef: undefined, _phiRef: undefined, _cop: 0, _onDock: false, _IzzPrev: null });
     sim.grab = { type: 0, reach: 0 }; Object.assign(sim.line, { attached: true, over: 0 }); sim.out.fall = ''; sim.out.contact = '';
     for (const ob of sim.obs) ob.inContact = false;
@@ -1328,11 +1344,13 @@ function createSim(opts = {}) {
     R.psi += R.r * dt;
     if (R.z < -1.5) { R.z = -1.5; R.vz = Math.max(0, R.vz); }
     // 8) Fald: håndtag glipper ved ryk, eller for meget læn
+    slackRope(dt, F);
     if (L.attached && A) arcadeHold(dt, F);
     if (L.attached && !A) {
-      const relN = sim.releaseN * (sim.grab.reach > 0 ? P.GRAB_GRIP : 1);          // one hand off the handle while grabbing
+      const loose = sim.looseGrip(), start = sim.t < 6 || sim._onDock, relN = sim.releaseN * (sim.grab.reach > 0 ? P.GRAB_GRIP : 1) * loose * (start ? P.START_GRIP : 1);   // one hand off the handle while grabbing
       L.over = F > relN ? L.over + dt : 0;
-      if (L.over > P.RELEASE_TIME) { L.attached = false; sim.out.fall = `Lost the cable: ${F.toFixed(0)} N > ${(relN / 1000).toFixed(1)} kN limit${relN < sim.releaseN ? ' (one hand)' : ''}`; }
+      if (L.over > P.RELEASE_TIME) { L.attached = false; sim.out.fall = `Lost the cable: ${F.toFixed(0)} N > ${(relN / 1000).toFixed(1)} kN limit${sim.grab.reach > 0 ? ' (one hand)' : loose < 0.99 ? ' after a slack rope' : ''}`; }
+      else if (sim._sink > P.SINK_T) { L.attached = false; sim.out.fall = 'Sank: the rope was slack and you lost your speed'; }
       else if (Math.abs(R.phi) > P.FALL_DEG * D2R) { L.attached = false; sim.out.fall = `Fell: lean ${(R.phi / D2R).toFixed(0)}°`; }
       // Pitch limits apply while supported; in the air body and board rotate together, and the pitch is judged at touchdown (8b)
       else if (!sim.jump && R.theta > P.PITCH_FALL_BACK * D2R) { L.attached = false; sim.out.fall = `Sat down: leaned back ${(R.theta / D2R).toFixed(0)}°`; }
@@ -1409,7 +1427,7 @@ function createSim(opts = {}) {
     o.V = Math.hypot(R.vx, R.vy, R.vz); o.Vc = Math.hypot(C.vx, C.vy);
     o.angle = Math.acos(Math.max(-1, Math.min(1, d[0] * C.tx + d[1] * C.ty))) / D2R; // 0° = lige bag carrier (3D)
     o.inWater = inWater; o.drag = drag; o.lift = lift; o.tau = tau;
-    o.warn = F > P.WARN_FRAC * sim.releaseN; o.dock = onDock; o.arm = R.arm; if (sim.t < 15) o.startPeak = Math.max(o.startPeak || 0, F); o.contact = contactName; o.Fc = Fc; o.air = airborne; o.Fleg = Fleg; o.beta = beta; o.rCarve = rCarve; o.trim = trim; o.lw = lw; o.Df = Df; o.Dw = drag + lift * Math.sin(trim);
+    o.warn = F > P.WARN_FRAC * sim.releaseN * sim.looseGrip(); o.dock = onDock; o.arm = R.arm; if (sim.t < 15) o.startPeak = Math.max(o.startPeak || 0, F); o.contact = contactName; o.Fc = Fc; o.air = airborne; o.Fleg = Fleg; o.beta = beta; o.rCarve = rCarve; o.trim = trim; o.lw = lw; o.Df = Df; o.Dw = drag + lift * Math.sin(trim);
     o.pitch = H.pitch; o.theta = R.theta; o.cop = sim._cop; o.Ilean = BI.roll; o.beta_knee = BI.beta; o.FlegMax = legForceMax(P, R.leg, R.legv); o.lp = H.lp; o.ma = H.ma; o.slam = H.slam; o.Cv = H.Cv; o.Re = H.Re; o.Pcable = Pcable; o.Pline = Pline;
     o.Dpress = H.Dpress || 0; o.Dres = H.Dres || 0; o.Dslip = H.Dslip || 0; o.Dplow = H.Dplow || 0; o.vent = H.vent ?? 1; o.xLine = H.xLine || 0;
     o.Fr = V / Math.sqrt(P.G * P.BOARD_LEN); o.We = P.RHO_WATER * V * V * P.BOARD_LEN / 0.072; o.stretch = e; o.ankle = R.ankle; o.cableDefl = Math.hypot(sim.cable.dL, sim.cable.dZ); o.cableK = sim.cable.k;

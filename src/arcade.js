@@ -82,9 +82,9 @@ const CCP_ARCADE = (() => {
         say('trick', (e.popped ? 'Ollie to ' : '') + name, `+${p}`);
       },
       fall(e) {
-        const lost = drop(), pulled = e.kind === 'grip' || e.kind === 'lean', wheel = pulled && e.corner < 12 && e.corner > -24; game.falls++; tFall = sim.t; if (pulled) game.handle++;
-        say(pulled ? 'pulled' : 'fall', e.kind === 'grip' ? 'Lost the handle' : e.kind === 'lean' ? 'Pulled over' : 'Wipeout',
-          (pulled ? e.inside ? 'Too far inside: the rope went slack, you lost speed, and it snapped tight. Go out ▶ before the wheel.' : e.snapped ? 'The rope was slack, then it snapped tight. Do not cut out on a slack rope.' : wheel ? 'You were too far out in the corner. Let go of ▶ before the wheel.' : 'The rope pulled too hard. Ease off before the grip runs out.' : e.why) + (lost ? ` · −${lost.toLocaleString('en')}` : ''));
+        const lost = drop(), pulled = ['grip', 'lean', 'sink'].includes(e.kind), wheel = pulled && e.corner < 12 && e.corner > -24; game.falls++; tFall = sim.t; if (pulled) game.handle++;
+        say(pulled ? 'pulled' : 'fall', e.kind === 'grip' ? 'Lost the handle' : e.kind === 'lean' ? 'Pulled over' : e.kind === 'sink' ? 'Sank' : 'Wipeout',
+          (pulled ? e.kind === 'sink' ? 'Too far inside: the rope went slack and you lost all your speed. Go out ▶ before the wheel.' : e.inside ? 'Too far inside: the rope went slack, you lost speed, and it snapped tight. Go out ▶ before the wheel.' : e.snapped ? 'The rope was slack, then it snapped tight. Do not cut out on a slack rope.' : wheel ? 'You were too far out in the corner. Let go of ▶ before the wheel.' : 'The rope pulled too hard. Ease off before the grip runs out.' : e.why) + (lost ? ` · −${lost.toLocaleString('en')}` : ''));
       },
     };
     // Call after every sim.step() (or a few steps); dt = simulated seconds since the last call
@@ -110,8 +110,8 @@ const CCP_ARCADE = (() => {
         const wide = side + (R.vx * C.ty - R.vy * C.tx) * d / sim.cableSpeed;
         if (wide < CORNER.inside) return sim.steerIn < 0 ? 'Corner: let go of ◀' : 'Corner: cut out ▶';
       }
-      if (sim.steerIn > 0 && (d <= 1 && d > -20 && sim.line.F < 50 || sim.t - sim._snap.t < sim.arcade.SNAP_FOR)) return 'Slack rope: let go of ▶';
-      if (sim._slackFor > sim.arcade.SNAP_AFTER) return 'Slack rope: it will snap tight!';
+      if (sim.steerIn > 0 && (d <= 1 && d > -20 && sim.line.F < 50 || sim.looseGrip() < 1)) return 'Slack rope: let go of ▶';
+      if (sim.looseGrip() < 1 && sim.line.F < 50) return 'Slack rope: it will snap tight!';
       return sim.line.F > sim.arcade.GRIP_N ? sim.steerIn ? `Let go of ${sim.steerIn > 0 ? '▶' : '◀'}` : 'Hold on' : '';
     };
     // The feature the rider is heading for: { ob, dist (m to its start), need (m/s, rails only), ok }

@@ -267,9 +267,9 @@
   <div class="view" id="view" tabindex="-1" aria-label="Live simulation camera">
     <div class="rider-controls" role="group" aria-label="Rider controls">
       <div class="edgepad">
-        <button id="edgeL" aria-label="Lean left (hold)">◀ Lean</button>
+        <button id="edgeL" aria-label="Lean left (hold)">◀<span> Lean</span></button>
         <span class="kneepad"><button id="legDn" aria-label="Bend knees (hold)">▼ Crouch</button><button id="legUp" aria-label="Extend/pop (hold)">▲ Pop</button></span>
-        <button id="edgeR" aria-label="Lean right (hold)">Lean ▶</button>
+        <button id="edgeR" aria-label="Lean right (hold)"><span>Lean </span>▶</button>
       </div>
       <div class="trickpad" aria-label="Tricks">
         <button id="trSpinL" aria-label="Spin left (hold, Q)">⟲ Q</button><button id="trNose" aria-label="Nose grab (hold, W)">Nose W</button><button id="trTail" aria-label="Tail grab (hold, S)">Tail S</button><button id="trSpinR" aria-label="Spin right (hold, R)">R ⟳</button>
@@ -406,10 +406,10 @@
     </section>
 
     <section class="field">
-      <label for="rngRelease">Release limit (lose the cable above)</label><output id="outRelease">1.5 kN</output>
-      <input type="range" id="rngRelease" min="0.8" max="3" step="0.1" value="1.5">
+      <label for="rngRelease">Release limit (lose the cable above)</label><output id="outRelease">1.3 kN</output>
+      <input type="range" id="rngRelease" min="0.8" max="3" step="0.1" value="1.3">
       <div class="ticks"><span>0.8</span><span>1.5</span><span>2.2</span><span>3.0 kN</span></div>
-      <p class="note" style="grid-column:1/-1;margin:2px 0 0">If the line force stays above this limit for more than 30 ms, you lose the handle, which counts as a fall (as when you hit an obstacle). The warning level is 80 % of the limit.</p>
+      <p class="note" style="grid-column:1/-1;margin:2px 0 0">If the line force stays above this limit for more than 30 ms, you lose the handle, which counts as a fall (as when you hit an obstacle). The warning level is 80 % of the limit. After a slack rope you hold less, down to half of the limit, and on a slack rope below 8 km/h for a second you sink. At the start (first 6 s) you hold 25 % more.</p>
     </section>
 
     <section class="field">
@@ -479,7 +479,7 @@
             <tr><td>Water surface (report 11: waves)</td><td>Yes: fetch-limited JONSWAP chop (8 components, board-length averaged) and the board's own wake at the Mach-like angle φ ≈ 0.224/Fr; heave, slamming and incidence use the vertical speed relative to the moving surface</td></tr>
             <tr><td>Start jerk (impulse–momentum, Δp = m·Δv)</td><td>Yes: two start techniques (sliding on carpet μ 0.12, jump start) from the start dock</td></tr>
             <tr><td>Series compliance: rope + arms + body</td><td>Yes: rope spring plus a force-limited, dissipative arm/body stroke (yields above 0.95 kN; 0.45 m arms, +0.30 m body during the start)</td></tr>
-            <tr><td>Losing the handle</td><td>Yes: adjustable release limit (default 1.5 kN, &gt;30 ms) = fall</td></tr>
+            <tr><td>Losing the handle</td><td>Yes: adjustable release limit (default 1.3 kN, &gt;30 ms; down to half after a slack rope) = fall</td></tr>
             <tr><td>Savitsky C<sub>L0</sub>, λ, C<sub>V</sub></td><td>Yes, lift ⟂ to the bottom (pressure drag N·sin τ)</td></tr>
             <tr><td>ITTC-57 friction + residual (spray/3D)</td><td>Yes, S<sub>w</sub> = l<sub>w</sub>b/(cos τ·cos φ)</td></tr>
             <tr><td>Rocker: α(x) = θ + dr/dx</td><td>Yes, pitch = τ<sub>eff</sub> + 4h(L−l<sub>w</sub>)/L²</td></tr>
@@ -1800,8 +1800,8 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     // HUD
     $('hudT').textContent = `t ${sim.t.toFixed(2)} s`;
     $('hudMode').textContent = (paused ? '❚❚ paused' : '▶ ' + String(timeScale) + '×');
-    const hl = $('hudLine'); hl.textContent = (sim.line.slack ? 'line slack' : `line ${sim.line.F.toFixed(0)} N / ${(sim.releaseN / 1000).toFixed(1)} kN`) + (sim.rider.arm > 0.02 ? ` · arms give ${(sim.rider.arm * 100).toFixed(0)} cm` : '');
-    hl.className = 'chip' + (sim.out.warn ? ' on-warn' : '');
+    const hl = $('hudLine'); hl.textContent = (sim.line.slack ? 'line slack' + (sim.looseGrip() < 1 ? `: hold down to ${(sim.releaseN * sim.looseGrip() / 1000).toFixed(1)} kN` : '') : `line ${sim.line.F.toFixed(0)} N / ${(sim.releaseN * sim.looseGrip() / 1000).toFixed(1)} kN`) + (sim.rider.arm > 0.02 ? ` · arms give ${(sim.rider.arm * 100).toFixed(0)} cm` : '');
+    hl.className = 'chip' + (sim.out.warn || sim.looseGrip() < 1 ? ' on-warn' : '');
     const hp = $('hudPhase');
     hp.textContent = sim.out.contact ? `on ${sim.out.contact}` : sim.out.air ? `airborne ${R.z.toFixed(1)} m${sim.jump ? ` · ${Math.abs(sim.jump.rot / DEG).toFixed(0)}°` : ''}${sim.grab.reach >= 1 ? ' · ' + GRABS[sim.grab.type].toLowerCase() : ''}` : sim.windup > 0.05 ? `pre-wind ${(sim.windup * 100).toFixed(0)} %` : sim.out.inWater ? 'in water' : 'above water';
     hp.className = 'chip' + (sim.out.contact || sim.out.air ? ' on-ok' : '');
@@ -1814,10 +1814,11 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
       for (const g of P_.pieces) if (g.kind === 'arc') { if (cs >= g.s0 && cs <= g.s0 + g.len) inArc = true; let d = g.s0 - cs; if (d < 0) d += P_.length; dArc = Math.min(dArc, d); }
       const tc = dArc / sim.cableSpeed, since = coachLast.arcT >= 0 ? sim.t - coachLast.arcT : 9;
       if (inArc) coachLast.arcT = sim.t;
-      if (inArc || since < 1.2) msg = 'Release the edge: let the line pull you round';
+      if (sim.looseGrip() < 1) msg = 'Slack rope: it will snap tight. Next time edge out (Lean ▶) before the wheel';
+      else if (inArc || since < 1.2) msg = 'Release the edge: let the line pull you round';
       else if (tc < 5) msg = `Corner in ${tc.toFixed(1)} s: edge out (Lean ▶), stay wide, elbows in`;
     }
-    hc.hidden = !msg; hc.textContent = msg; hc.className = 'chip' + (msg.startsWith('Release') ? ' on-ok' : '');
+    hc.hidden = !msg; hc.textContent = msg; hc.className = 'chip' + (msg.startsWith('Release') ? ' on-ok' : msg.startsWith('Slack') ? ' on-warn' : '');
     if ($('diagBox').open && performance.now() - diagLast > 250) { diagLast = performance.now(); updateDiag(); }
     const hj = $('hudJump'), la = sim.out.lastAir; hj.hidden = !la;
     const lt = sim.out.lastTrick;

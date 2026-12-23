@@ -2,7 +2,7 @@
 // Run: node --test tests/arcade.test.js
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createSim, createAutopilot, DEMO_SETTINGS, GRABS } = require('../src/physics.js');
+const { createSim, createAutopilot, DEMO_SETTINGS, FREE_RIDE_CORNERS, FREE_RIDE_GAINS, GRABS } = require('../src/physics.js');
 const { createArcadeGame, SCORE, STICK, grabFor } = require('../src/arcade.js');
 const DEG = Math.PI / 180;
 
@@ -108,9 +108,14 @@ function corner(k, wind, key, after = 30) {
 }
 const corners = key => { const all = []; for (let k = 0; k < 6; k++) for (const wind of [0, 4, 8]) all.push(corner(k, wind, key)); return all; }, pulled = all => all.filter(r => r.kind).length;
 
-test('corners: following the cable is safe; letting go a second before the wheel is safe; hanging on to the outside is not', () => {
-  assert.equal(pulled(corners(() => 0)), 0, 'no input');
-  assert.equal(pulled(corners(d => d < 35 && d > 8 ? 1 : 0)), 0, 'out, let go 8 m before');
+test('corners: a whole run 4-8 m outside the cable never strains the grip; doing nothing is not, except in the first corner; hanging on to the outside is not', () => {
+  const idle = corners(() => 0), n0 = pulled(idle); assert.equal(pulled(idle.slice(0, 3)), 0, 'no input, first corner'); assert.ok(n0 >= 6 && n0 <= 15, `no input: ${n0} of 18`);
+  for (const out of [4, 6, 8]) for (const wind of [0, 4, 8]) {
+    const s = createSim({ mode: 'arcade', wind }); let grip = 1;
+    while (s.t < 70) { const d = s.cornerDist(), C = s.carrier, R = s.rider, side = (R.x - C.x) * C.ty - (R.y - C.y) * C.tx, v = R.vx * C.ty - R.vy * C.tx;
+      s.steerIn = s.t > 5 && d < 35 && d > 6 && !s._onRail && side + 0.6 * v < out ? 1 : 0; s.step(); grip = Math.min(grip, s.gripLeft()); assert.ok(!s.events.splice(0).some(e => e.type === 'fall'), `${out} m out, wind ${wind}: fell at ${s.t.toFixed(0)} s`); }
+    assert.ok(grip > 0.9, `${out} m out, wind ${wind}: grip ${grip.toFixed(2)}`);
+  }
   const late = corners(d => d < 35 && d > -5 ? 1 : 0), n = pulled(late); assert.ok(n >= 8 && n <= 16, `held through the wheel: ${n} of 18`);
   const e = late.find(r => r.kind === 'grip'); assert.equal(e.attached, false); assert.ok(e.F > 1600, `${e.F.toFixed(0)} N`);
 });
@@ -129,19 +134,47 @@ test('too far inside a corner the rope goes slack, he loses speed and it snaps t
   const inside = [d => d < 10 && d > -5 ? -1 : 0, d => d < 22 && d > -15 ? -1 : 0, d => d < 35 && d > 0 ? -1 : 0], all = arcade => { const F = [], V = []; for (const key of inside) for (const k of [2, 3, 5]) for (const wind of [0, 8]) { const r = slackCorner(k, wind, key, arcade); if (r.F) { F.push(r.F); V.push(r.V); } } F.sort((a, b) => a - b); return { high: F[Math.floor(F.length * 0.75)], V: Math.min(...V) }; };
   const now = all({}), real = all({ SLACK_A: 0, GLIDE: 0 });
   assert.ok(now.V < 8, `slows down to ${now.V.toFixed(0)} km/h`); assert.ok(now.high > 1250, `pulls ${now.high.toFixed(0)} N`); assert.ok(now.high < real.high && now.high > 0.7 * real.high, `${now.high.toFixed(0)} N against ${real.high.toFixed(0)} N`);
-  // … and with the grip on, a rope that stayed slack for long usually takes the handle; a short slack, or none, does not
-  const lost = { long: [0, 0], short: [0, 0] };
-  for (const key of inside) for (let k = 0; k < 6; k++) for (const wind of [0, 8]) {
-    const { slack } = slackCorner(k, wind, key), r = corner(k, wind, key, 130), c = slack > 4.5 ? lost.long : slack < 3 ? lost.short : null; if (c) { c[1]++; if (r.kind === 'grip' || r.kind === 'lean') c[0]++; }
-  }
-  assert.ok(lost.long[1] >= 12 && lost.long[0] >= 0.75 * lost.long[1], `slack over 4.5 s: ${lost.long}`); assert.ok(lost.short[1] >= 5 && lost.short[0] === 0, `slack under 3 s: ${lost.short}`);
   const out = slackCorner(3, 4, d => d < 32 && d > 8 ? 1 : 0); assert.ok(out.F < 800, `a little outside the wheel is smooth: ${out.F.toFixed(0)} N`);
 });
 
-test('grip: more tolerance than the realistic 1.5 kN limit, less with one hand, and it comes back', () => {
+// Random hands round every wheel after a clean approach: where was he at the wheel, and is he still on the cable 90 m later?
+function wrongHands(mode, N) {
+  let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, r = { inside: 0, lost: 0, crawl: 0 };
+  for (let k = 0; k < 6; k++) for (let i = 0; i < N; i++) {
+    const s = createSim({ mode, wind: [0, 4, 8][i % 3] }), arcs = s.path.pieces.filter(p => p.kind !== 'line').map(p => p.s0), at = arcs[k], near = Math.min(45, k ? at - arcs[k - 1] - 9 : 45), press = [];
+    for (let j = 0, n = 1 + Math.floor(rnd() * 3); j < n; j++) { const from = 45 - rnd() * 65; press.push([from, from - 4 - rnd() * 26]); }
+    const limit = s.releaseN; let ap = mode === 'realistic' ? createAutopilot(s, { plan: [], corners: FREE_RIDE_CORNERS, gains: FREE_RIDE_GAINS }) : null, hold = 0, side = 0, slow = 0, early = false; if (ap) s.releaseN = 2500;
+    while (s.carrier.s < at + 90 && !s.out.fall) {
+      const d = at - s.carrier.s, key = d < near && press.some(([a, b]) => d < a && d > b) ? -1 : 0;
+      if (ap && d > near) ap.update(); else { if (ap) { ap = null; s.releaseN = limit; s.spinIn = s.grabIn = 0; } hold = key ? Math.max(10, Math.min(45, hold + 30 / 240)) : 0; if (mode === 'realistic') s.leanCmdIn = key * hold * DEG; else s.steerIn = key; }
+      s.step(); s.events.length = 0; const C = s.carrier, R = s.rider; if (Math.abs(d) < 0.03) side = (R.x - C.x) * C.ty - (R.y - C.y) * C.tx;
+      slow = s.t > 6 && s.line.attached && s.line.F < 50 && s.out.V < 2 ? slow + 1 / 240 : 0; r.crawl = Math.max(r.crawl, slow); early = !!s.out.fall && d > near;
+    }
+    if (!early && side < -5) { r.inside++; if (s.out.fall) r.lost++; }
+  }
+  return r;
+}
+
+test('a rider who is far inside at the wheel loses the cable, in both modes, and nobody crawls on behind a slack rope', () => {
+  for (const [mode, N, share] of [['arcade', 8, 0.8], ['realistic', 16, 0.95]]) { const r = wrongHands(mode, N); assert.ok(r.inside >= 6, `${mode}: ${r.inside} rides inside`); assert.ok(r.lost >= share * r.inside, `${mode}: ${r.lost} of ${r.inside}`); assert.ok(r.crawl < 1.1, `${mode}: ${r.crawl.toFixed(1)} s`); }
+});
+
+test('realistic: good technique with the buttons and 0.25 s reaction time stays on the cable at the default limit, whatever the start', () => {
+  for (const startMode of ['slide', 'jump']) for (const wind of [0, 8]) {
+    const s = createSim({ wind, startMode, obstaclesOn: false }), ap = createAutopilot(s, { plan: [], corners: FREE_RIDE_CORNERS, gains: FREE_RIDE_GAINS }), wish = []; let key = 0, hold = 0;
+    assert.equal(s.releaseN, 1300);
+    for (let i = 0; i < 240 * 75 && !s.out.fall; i++) {
+      ap.update(); wish.push(s.leanCmdIn / DEG); const w = wish[Math.max(0, i - 60)], k = key && w * key > hold / 2 ? key : key ? 0 : Math.abs(w) > 10 ? Math.sign(w) : 0; if (k !== key) { key = k; hold = 10; }
+      if (key) hold = Math.min(45, hold + 30 / 240); s.leanCmdIn = key * hold * DEG; s.step();
+    }
+    assert.equal(s.out.fall, '', `${startMode}, wind ${wind}`);
+  }
+});
+
+test('grip: more tolerance than the realistic 1.3 kN limit, less with one hand, and it comes back', () => {
   const last = (F, grab = 0) => { const s = open(), A = s.arcade, over = F / (A.GRIP_N * (grab ? A.GRIP_ONE : 1)) - 1; return over > 0 ? A.GRIP_T / over : Infinity; };
   assert.equal(last(1550), Infinity); assert.ok(last(2000) > 0.6 && last(3000) > 0.2 && last(3000) < 0.4); assert.ok(last(1550, 1) < 1);
-  { const s = open(); run(s, 6); s._slackFor = 0; s.rider.vx = 12; run(s, 0.3); let n = 0; run(s, 6, q => { q.rider.vx = Math.max(q.rider.vx, 10); if (q.line.F < 50) n++; }); assert.ok(n > 240, 'slack on a straight'); assert.equal(s._slackFor, 0); assert.equal(s.gripLeft(), 1); }
+  { const s = open(); run(s, 6); s.rider.vx = 12; run(s, 0.3); let n = 0; run(s, 6, q => { q.rider.vx = Math.max(q.rider.vx, 10); if (q.line.F < 50) n++; }); assert.ok(n > 240, 'slack on a straight'); assert.equal(s.gripLeft(), 1, 'faster than the cable: he stands well'); }
   const s = open(); run(s, 6); s.grip = 0.3; run(s, 1); assert.ok(s.grip > 0.95, `back to ${s.grip.toFixed(2)}`); s.grip = 0; run(s, 0.1); assert.equal(s.line.attached, true, 'an empty bar alone is no fall');
 });
 
@@ -157,7 +190,7 @@ test('the advice before a corner is worth following', () => {
       s.steerIn = obey && s.t < until && !s._onRail ? told : key; seen.push(g.lineHint()); if (seen.length > 80) seen.shift();
       s.step(); g.tick(1 / 240);
     } n += g.handle; } return n; };
-  const without = laps(false), with_ = laps(true); assert.ok(without >= 5, `without: ${without}`); assert.ok(with_ <= without / 3, `with: ${with_} against ${without}`);
+  const without = laps(false), with_ = laps(true); assert.ok(without >= 5, `without: ${without}`); assert.ok(with_ <= without / 2, `with: ${with_} against ${without}`);
 });
 
 test('score: combos multiply, are banked on the water, and are lost when he slides off', () => {

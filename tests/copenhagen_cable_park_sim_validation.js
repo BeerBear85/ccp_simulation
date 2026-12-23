@@ -79,16 +79,16 @@ for (const lim of [500, 3000]) { const s = createSim({ cableKmh: 30, obstaclesOn
   assert.equal(s.line.attached, lim === 3000, 'low release limit drops the handle; high limit holds');
   if (lim === 500) assert.match(s.out.fall, /^Lost the cable:/);
   console.log(`7) Grænse ${(lim / 1000).toFixed(1)} kN, glidestart 30 km/t: ${s.out.fall || 'holder (ingen fald)'}`); }
-// 8) Hjørneteknik ved 1,5 kN: passiv rider vs. rider der kanter ud 5 s før hjørnet og læner efter linens vinkel
+// 8) Hjørneteknik ved standardgrænsen (1,3 kN): passiv rider vs. rider der kanter ud 5 s før hjørnet og læner efter linens vinkel
 function lap(kmh, G, Lout) { const s = createSim({ cableKmh: kmh, obstaclesOn: false, startMode: 'jump', wind: 0 }); let pk = 0; const P_ = s.path;
   for (let i = 0; i < 240 * 120; i++) { if (G) lapCtl(s, G, Lout); else { s.leanCmdIn = 0; s.legCmdIn = s.legBase; } step(s);
     if (s.t > 6) pk = Math.max(pk, s.line.F); if (s.out.fall) return s.out.fall; if (s.carrier.s > P_.length) break; }
   return `hel runde, top ${pk.toFixed(0)} N`; }
 for (const kmh of [20, 30, 35]) {
   const passive = lap(kmh, 0, 0), controlled = lap(kmh, 1.5, 20);
-  assert.match(passive, /^Lost the cable:/, 'passive rider loses the handle in a corner');
+  assert.match(passive, /^(Lost the cable|Sank):/, 'passive rider loses the handle in a corner');
   if (kmh <= 30) assert.match(controlled, /^hel runde/, 'controlled rider completes the lap');
-  console.log(`8) ${kmh} km/t, grænse 1,5 kN: passiv → ${passive} · god teknik → ${controlled}`);
+  console.log(`8) ${kmh} km/t, grænse ${(PHYS.RELEASE_N / 1000).toFixed(1)} kN: passiv → ${passive} · god teknik → ${controlled}`);
 }
 // 9) Vandoverflade: vind-krusninger (JONSWAP, fetch 250 m) + eget kølvand. Ligeud 30 km/t: boardets lodrette bevægelse og linekraft
 for (const U of [0, 4, 8]) { const s = straight(); s.setWind(U); let n = 0, z = 0, z2 = 0, T = 0, T2 = 0, sl = 0;

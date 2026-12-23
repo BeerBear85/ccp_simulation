@@ -194,7 +194,34 @@ const screenshots = path.resolve(__dirname, '../docs/screenshots');
     await start();
     await page.locator('#btnPanel').click();
     await checkLayout(true);
+    // Phone: Lean ◀ and ▶ in the outer corners of the view (user, 23 Dec 2026), nothing covers a button, upright and on its side
+    for (const [width, height] of [[390, 844], [360, 640], [844, 390], [667, 375]]) {
+      const phone = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true });
+      if (vendor) {
+        await phone.route('https://cdn.jsdelivr.net/**', route => route.fulfill({ path: path.join(vendor, route.request().url().split('/').pop()), contentType: 'text/javascript' }));
+        await phone.route('https://fonts.googleapis.com/**', route => route.fulfill({ path: path.join(vendor, 'fonts.css'), contentType: 'text/css' }));
+        await phone.route('https://fonts.gstatic.com/**', route => route.fulfill({ path: path.join(vendor, route.request().url().split('/').pop()) }));
+      }
+      const touch = await phone.newPage(); touch.on('pageerror', error => errors.push(error.message));
+      await touch.goto(base + '/dist/copenhagen_cable_park_sim.html');
+      await touch.waitForFunction(() => window.__ccpDebug);
+      await touch.keyboard.press('r');
+      await touch.waitForFunction(() => __ccpDebug.sim.t > 0.5 && getComputedStyle(document.getElementById('cover')).opacity === '0');
+      const layout = await touch.evaluate(() => {
+        const rect = el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, right: r.right, bottom: r.bottom, width: r.width }; };
+        const ids = ['edgeL', 'edgeR', 'legDn', 'legUp', 'trSpinL', 'trSpinR', 'trNose', 'trTail'], view = rect(document.getElementById('view'));
+        return { view, scroll: document.documentElement.scrollWidth, buttons: ids.map(id => { const el = document.getElementById(id), r = rect(el), top = document.elementFromPoint((r.x + r.right) / 2, (r.y + r.bottom) / 2); return { id, ...r, free: el.contains(top) }; }), gauges: [...document.querySelectorAll('.gauge')].map(rect) };
+      });
+      const [left, right] = layout.buttons, name = `${width}x${height}`;
+      assert.equal(layout.scroll, width, name + ': no horizontal scrolling');
+      assert.ok(left.x - layout.view.x <= 16 && layout.view.right - right.right <= 16 && layout.view.bottom - right.bottom <= 16, name + ': lean buttons in the outer corners');
+      assert.ok(left.width >= 68 && right.width >= 68, name + ': big enough for a thumb');
+      const boxes = [...layout.buttons, ...layout.gauges];
+      for (const b of layout.buttons) assert.ok(b.free && b.x >= layout.view.x && b.right <= layout.view.right && b.y >= layout.view.y && b.bottom <= Math.min(layout.view.bottom, height), `${name}: ${b.id} is visible and free`);
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) { const a = boxes[i], b = boxes[j]; assert.ok(a.right <= b.x + 1 || b.right <= a.x + 1 || a.bottom <= b.y + 1 || b.bottom <= a.y + 1, `${name}: ${a.id || 'gauge'} and ${b.id || 'gauge'} do not overlap`); }
+      await phone.close();
+    }
     assert.deepEqual(errors, [], 'no browser JavaScript errors');
-    console.log('PASS: layout, resize, persistence, storage denial, keyboard, history, controls, gauge zones and overflow. Four screenshots saved to docs/screenshots.');
+    console.log('PASS: layout, resize, persistence, storage denial, keyboard, history, controls, gauge zones, overflow and phone layout. Four screenshots saved to docs/screenshots.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

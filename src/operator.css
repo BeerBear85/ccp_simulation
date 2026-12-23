@@ -116,3 +116,41 @@ html, body { width: 100%; min-width: 0; overflow: hidden; }
 #fixedCameraActivation label { white-space: nowrap; }
 #fixedCameras input[type="file"] { display: block; max-width: 100%; margin-top: 6px; }
 #fixedCameras .note { overflow-wrap: anywhere; }
+/* Touch: one thumb per side. Lean ◀ in the left corner and ▶ in the right corner of the view (as in the arcade mode), tricks above ◀,
+   crouch and pop above ▶, the gauges between them. The label "Lean" is for the mouse layout only. */
+@media (pointer: coarse) {
+  .rider-controls { --lean: min(84px, 21cqw); --key: min(60px, 15cqw); inset: auto 12px 12px; width: auto; max-width: none; height: 0; display: block; }
+  .rider-controls .edgepad, .rider-controls .kneepad, .rider-controls .trickpad { display: contents; }
+  .rider-controls button { position: absolute; bottom: 0; min-width: 0; width: var(--key); height: 48px; padding: 0 5px; border: 2px solid #ffffffb0; border-radius: 12px; background: #0b161c80; font-size: 12px; white-space: normal; line-height: 1.15; -webkit-touch-callout: none; }
+  .rider-controls button:hover { color: var(--ink); border-color: #ffffffb0; background: #0b161c80; }
+  .rider-controls button.held { color: var(--accent-ink); border-color: var(--accent); background: var(--accent); text-shadow: none; }
+  .rider-controls .edgepad #edgeL, .rider-controls .edgepad #edgeR { position: absolute; width: var(--lean); height: var(--lean); border-radius: 50%; font-size: 28px; line-height: 1; }
+  .rider-controls #edgeL span, .rider-controls #edgeR span { display: none; }
+  .rider-controls #edgeL { left: 0; } .rider-controls #edgeR { right: 0; }
+  .rider-controls #edgeL::after, .rider-controls #edgeR::after { height: 7px; }
+  .rider-controls #legUp { right: 0; bottom: calc(var(--lean) + 18px); height: var(--key); }
+  .rider-controls #legDn { right: calc(var(--key) + 8px); bottom: calc(var(--lean) + 18px); height: var(--key); }
+  .rider-controls #trSpinL { left: 0; bottom: calc(var(--lean) + 18px); } .rider-controls #trSpinR { left: calc(var(--key) + 8px); bottom: calc(var(--lean) + 18px); }
+  .rider-controls #trNose { left: 0; bottom: calc(var(--lean) + 74px); } .rider-controls #trTail { left: calc(var(--key) + 8px); bottom: calc(var(--lean) + 74px); }
+  .instruments { left: calc(20px + min(84px, 21cqw)); right: calc(20px + min(84px, 21cqw)); width: auto; max-width: none; grid-template-columns: repeat(2, minmax(0, 130px)); justify-content: space-between; gap: 4px; }
+  .gauge svg { height: auto; }
+  .scalebar { bottom: 220px; }
+  .control-bar kbd { display: none; }
+}
+/* On a narrow phone the gauges are 85–95 px: bigger number, no scale figures */
+@media (pointer: coarse) and (max-width: 600px) {
+  .gauge h2 { font-size: 10px; letter-spacing: 0; white-space: nowrap; }
+  .gauge-scale, .gauge-status { display: none; } .gauge-value { font-size: 74px; } .gauge-unit { font-size: 36px; }
+}
+/* Water numbers (trim, C_V) are left out on a phone: they would cover the rider */
+@media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 480px) { #hudWater { display: none; } }
+/* Phone on its side: one row of buttons, the rest is the ride */
+@media (pointer: coarse) and (max-height: 480px) {
+  .operator { padding: 0 max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); overflow: hidden; }
+  .operator-header, .scene-header, .control-label, #btnStep, #btnStep24 { display: none; }
+  .control-bar { display: flex; gap: 6px; align-items: center; padding: 5px 0; border-top: 0; }
+  .control-row { flex-wrap: nowrap; gap: 6px; } .control-row:first-child { flex: 0 1 auto; } .control-group, .camsw { flex-wrap: nowrap; }
+  .control-bar button, .control-bar select { padding-inline: 8px; white-space: nowrap; }
+  .view { flex: 1 1 0; min-height: 0; }
+  .instruments { left: 152px; right: 152px; grid-template-columns: repeat(2, minmax(0, 116px)); }
+}
