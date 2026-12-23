@@ -247,9 +247,10 @@ const ARCADE = {
   GRIP_T: 0.2,           // s      time to lose the handle at twice GRIP_N
   GRIP_BACK: 0.8,        // 1/s    recovery below GRIP_N
   GRIP_ONE: 0.75,        // –      one hand on the handle (grab): GRIP_N × this
-  SNAP_AFTER: 0.8,       // s      a rope that was slack this long snaps tight …
-  SNAP_FOR: 0.7,         // s      … and for this long afterwards
-  SNAP_N: 0.7,           // –      … he can hold only GRIP_N × this (the grip still takes time to go, see GRIP_T)
+  SNAP_AFTER: 1.5,       // s      a rope that went slack round a wheel for longer than this catches him off balance when it snaps tight,
+  SNAP_FULL: 5,          // s      fully so after this long:
+  SNAP_N: 0.4,           // –      he can then hold only GRIP_N × this (the grip still takes time to go, see GRIP_T) …
+  SNAP_FOR: 1.2,         // s      … for this long
   LEAN_FALL: 75,         // °      tipped over by the line beyond this lean (realistic mode: 72) …
   LEAN_PULL: 1200,       // N      … if it pulled harder than this within the last 0.3 s; otherwise he stops at
   PHI_MAX: 50,           // °      this lean and stays up
@@ -624,7 +625,7 @@ function createSim(opts = {}) {
     A = m === 'arcade' ? { ...ARCADE, ...opts.arcade } : null;
     Object.assign(P, realistic, A ? A.phys : null);
     sim.mode = A ? 'arcade' : 'realistic'; sim.arcade = A; sim.events.length = 0;
-    Object.assign(sim, { steerIn: 0, jumpIn: false, grip: 1, _gripF: 0, _hardT: -9, _slackT: -9, _slackFor: 0, _snap: { t: -9, slow: false }, bal: 0, balV: 0, charge: 0, _railS: null, _slipOb: null, _slide: 0, _align: false });
+    Object.assign(sim, { steerIn: 0, jumpIn: false, grip: 1, _gripF: 0, _hardT: -9, _slackT: -9, _slackFor: 0, _snap: { t: -9, slow: false, hold: 1 }, bal: 0, balV: 0, charge: 0, _railS: null, _slipOb: null, _slide: 0, _align: false });
   };
   const emit = (type, data) => { sim.events.push({ type, t: sim.t, ...data }); if (sim.events.length > 64) sim.events.shift(); };
   // Start dock geometry: u along the carpet axis (0 = centre), v across; surface height h(u)
@@ -914,15 +915,19 @@ function createSim(opts = {}) {
     if (!sim.jumpIn && sim.t - sim._popAsk > A.POP_BUFFER) sim.charge = 0;
   }
   function arcadeHold(dt, F) {              // the handle slips when the line pulls too hard for too long, and a hard pull tips him over
-    const R = sim.rider, L = sim.line, snap = sim._snap, lim = A.GRIP_N * (sim.grab.reach > 0.3 ? A.GRIP_ONE : 1) * (sim.t - snap.t < A.SNAP_FOR ? A.SNAP_N : 1), over = F / lim - 1;
+    const R = sim.rider, L = sim.line, snap = sim._snap, lim = A.GRIP_N * (sim.grab.reach > 0.3 ? A.GRIP_ONE : 1) * (sim.t - snap.t < A.SNAP_FOR ? snap.hold : 1), over = F / lim - 1;
     sim._gripF = over > 0 ? Math.max(sim._gripF, F) : sim.grip === 1 ? 0 : sim._gripF;                     // largest pull of this overload
     sim.grip = Math.max(0, Math.min(1, sim.grip + (over > 0 ? -over / A.GRIP_T : A.GRIP_BACK) * dt));
-    // How long the rope has been slack; when it comes tight after SNAP_AFTER the snap is noted with his speed at that moment
-    if (F < 50) { sim._slackFor += dt; sim._slackT = sim.t; } else { if (sim._slackFor > A.SNAP_AFTER && !sim._onDock) sim._snap = { t: sim.t, slow: sim.out.V < 0.6 * sim.cableSpeed }; sim._slackFor = 0; }
+    // How long the rope has been slack since the wheel (counted from 8 m before it; slack on a straight does not count);
+    // when it comes tight after SNAP_AFTER: how much he can still hold, and whether he had lost his speed
+    if (F < 50) { sim._slackT = sim.t; if (sim._slackFor > 0) sim._slackFor += dt; else { const cd = cornerDist(); if (cd < 8 && cd > -8) sim._slackFor = dt; } } else { if (sim._slackFor > A.SNAP_AFTER && !sim._onDock) sim._snap = { t: sim.t, slow: sim.out.V < 0.6 * sim.cableSpeed, hold: slackHold() }; sim._slackFor = 0; }
     const fall = (kind, why) => { L.attached = false; sim.out.fall = why; emit('fall', { kind, why, F: sim._gripF, lean: R.phi / D2R, corner: cornerDist(), snapped: sim.t - sim._slackT < 1.5, inside: sim.t - snap.t < 1.6 && snap.slow }); };
     if (sim.grip <= 0) fall('grip', `Lost the handle: ${(sim._gripF / 1000).toFixed(1)} kN`);
     else if (Math.abs(R.phi) > A.LEAN_FALL * D2R) fall('lean', `Pulled over: lean ${(R.phi / D2R).toFixed(0)}°`);
   }
+  // Share of his grip that is left if the rope snaps tight now (1 = all), and how he stands with it: for the grip bar
+  const slackHold = () => 1 - (1 - A.SNAP_N) * Math.max(0, Math.min(1, (sim._slackFor - A.SNAP_AFTER) / (A.SNAP_FULL - A.SNAP_AFTER)));
+  sim.gripLeft = () => !A ? 1 : sim.grip * (sim._slackFor > 0 ? slackHold() : sim.t - sim._snap.t < A.SNAP_FOR ? sim._snap.hold : 1);
   // Along the cable from the carrier to the nearest wheel (m, + = ahead)
   function cornerDist() { let b = Infinity; for (const p of path.pieces) if (p.kind !== 'line') for (const o of [0, path.length, -path.length]) { const d = p.s0 + o - sim.carrier.s % path.length; if (Math.abs(d) < Math.abs(b)) b = d; } return b; }
   sim.cornerDist = cornerDist;
@@ -995,7 +1000,7 @@ function createSim(opts = {}) {
     const C = sim.carrier, back = A ? A.RESPAWN_BACK : 17.5, a = pathAt(path, C.s - back), yaw = Math.atan2(C.y - a.y, C.x - a.x), V = sim.cableSpeed, old = sim.rider;
     for (const k of Object.keys(old)) old[k] = 0;
     Object.assign(old, { x: a.x, y: a.y, z: -0.05, vx: Math.cos(yaw) * V, vy: Math.sin(yaw) * V, psi: yaw, theta: 0.05, tau: 0.1, leg: P.LEG_NOM });
-    Object.assign(sim, { jump: null, windup: 0, switchStance: false, leanCmd: 0, legCmd: P.LEG_NOM, legCmdIn: P.LEG_NOM, strokeMax: P.ARM_TRAVEL, charge: 0, grip: 1, _gripF: 0, _hardT: -9, _slackT: -9, _slackFor: 0, _snap: { t: -9, slow: false }, bal: 0, balV: 0,
+    Object.assign(sim, { jump: null, windup: 0, switchStance: false, leanCmd: 0, legCmd: P.LEG_NOM, legCmdIn: P.LEG_NOM, strokeMax: P.ARM_TRAVEL, charge: 0, grip: 1, _gripF: 0, _hardT: -9, _slackT: -9, _slackFor: 0, _snap: { t: -9, slow: false, hold: 1 }, bal: 0, balV: 0,
       _popAsk: -9, _railS: null, _slipOb: null, _slide: 0, _align: false, _onRail: false, _rail: null, _railRun: null, _thRef: undefined, _phiRef: undefined, _cop: 0, _onDock: false, _IzzPrev: null });
     sim.grab = { type: 0, reach: 0 }; Object.assign(sim.line, { attached: true, over: 0 }); sim.out.fall = ''; sim.out.contact = '';
     for (const ob of sim.obs) ob.inContact = false;

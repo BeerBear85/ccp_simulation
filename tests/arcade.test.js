@@ -101,9 +101,9 @@ test('360 off the OI kicker', () => {
 });
 
 // Corner `k`: the rider follows the cable to 45 m before the wheel, then `key(d)` steers (d = m to the wheel, + = ahead)
-function corner(k, wind, key) {
+function corner(k, wind, key, after = 30) {
   const s = createSim({ mode: 'arcade', wind }), at = s.path.pieces.filter(p => p.kind !== 'line')[k].s0; let grip = 1;
-  while (s.carrier.s < at + 30) { const d = at - s.carrier.s; s.steerIn = d < 45 ? key(d) : 0; s.step(); grip = Math.min(grip, s.grip); for (const e of s.events.splice(0)) if (e.type === 'fall') return { ...e, attached: s.line.attached }; }
+  while (s.carrier.s < at + after) { const d = at - s.carrier.s; s.steerIn = d < 45 ? key(d) : 0; s.step(); grip = Math.min(grip, s.grip); for (const e of s.events.splice(0)) if (e.type === 'fall') return { ...e, attached: s.line.attached }; }
   return { kind: '', grip };
 }
 const corners = key => { const all = []; for (let k = 0; k < 6; k++) for (const wind of [0, 4, 8]) all.push(corner(k, wind, key)); return all; }, pulled = all => all.filter(r => r.kind).length;
@@ -129,12 +129,19 @@ test('too far inside a corner the rope goes slack, he loses speed and it snaps t
   const inside = [d => d < 10 && d > -5 ? -1 : 0, d => d < 22 && d > -15 ? -1 : 0, d => d < 35 && d > 0 ? -1 : 0], all = arcade => { const F = [], V = []; for (const key of inside) for (const k of [2, 3, 5]) for (const wind of [0, 8]) { const r = slackCorner(k, wind, key, arcade); if (r.F) { F.push(r.F); V.push(r.V); } } F.sort((a, b) => a - b); return { high: F[Math.floor(F.length * 0.75)], V: Math.min(...V) }; };
   const now = all({}), real = all({ SLACK_A: 0, GLIDE: 0 });
   assert.ok(now.V < 8, `slows down to ${now.V.toFixed(0)} km/h`); assert.ok(now.high > 1250, `pulls ${now.high.toFixed(0)} N`); assert.ok(now.high < real.high && now.high > 0.7 * real.high, `${now.high.toFixed(0)} N against ${real.high.toFixed(0)} N`);
+  // … and with the grip on, a rope that stayed slack for long usually takes the handle; a short slack, or none, does not
+  const lost = { long: [0, 0], short: [0, 0] };
+  for (const key of inside) for (let k = 0; k < 6; k++) for (const wind of [0, 8]) {
+    const { slack } = slackCorner(k, wind, key), r = corner(k, wind, key, 130), c = slack > 4.5 ? lost.long : slack < 3 ? lost.short : null; if (c) { c[1]++; if (r.kind === 'grip' || r.kind === 'lean') c[0]++; }
+  }
+  assert.ok(lost.long[1] >= 12 && lost.long[0] >= 0.75 * lost.long[1], `slack over 4.5 s: ${lost.long}`); assert.ok(lost.short[1] >= 5 && lost.short[0] === 0, `slack under 3 s: ${lost.short}`);
   const out = slackCorner(3, 4, d => d < 32 && d > 8 ? 1 : 0); assert.ok(out.F < 800, `a little outside the wheel is smooth: ${out.F.toFixed(0)} N`);
 });
 
 test('grip: more tolerance than the realistic 1.5 kN limit, less with one hand, and it comes back', () => {
   const last = (F, grab = 0) => { const s = open(), A = s.arcade, over = F / (A.GRIP_N * (grab ? A.GRIP_ONE : 1)) - 1; return over > 0 ? A.GRIP_T / over : Infinity; };
   assert.equal(last(1550), Infinity); assert.ok(last(2000) > 0.6 && last(3000) > 0.2 && last(3000) < 0.4); assert.ok(last(1550, 1) < 1);
+  { const s = open(); run(s, 6); s._slackFor = 0; s.rider.vx = 12; run(s, 0.3); let n = 0; run(s, 6, q => { q.rider.vx = Math.max(q.rider.vx, 10); if (q.line.F < 50) n++; }); assert.ok(n > 240, 'slack on a straight'); assert.equal(s._slackFor, 0); assert.equal(s.gripLeft(), 1); }
   const s = open(); run(s, 6); s.grip = 0.3; run(s, 1); assert.ok(s.grip > 0.95, `back to ${s.grip.toFixed(2)}`); s.grip = 0; run(s, 0.1); assert.equal(s.line.attached, true, 'an empty bar alone is no fall');
 });
 

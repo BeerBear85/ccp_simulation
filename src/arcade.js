@@ -111,6 +111,7 @@ const CCP_ARCADE = (() => {
         if (wide < CORNER.inside) return sim.steerIn < 0 ? 'Corner: let go of ◀' : 'Corner: cut out ▶';
       }
       if (sim.steerIn > 0 && (d <= 1 && d > -20 && sim.line.F < 50 || sim.t - sim._snap.t < sim.arcade.SNAP_FOR)) return 'Slack rope: let go of ▶';
+      if (sim._slackFor > sim.arcade.SNAP_AFTER) return 'Slack rope: it will snap tight!';
       return sim.line.F > sim.arcade.GRIP_N ? sim.steerIn ? `Let go of ${sim.steerIn > 0 ? '▶' : '◀'}` : 'Hold on' : '';
     };
     // The feature the rider is heading for: { ob, dist (m to its start), need (m/s, rails only), ok }
@@ -264,7 +265,7 @@ const CCP_ARCADE = (() => {
         const pull = sim._pullN || 0; set(el.arcPull, Math.abs(pull) > 0.25 ? (pull < 0 ? '◀ rope pulls' : 'rope pulls ▶') : '');
       }
       // Grip: drains while the rope pulls too hard. Shown with the warning before a corner, and until it has recovered
-      const hint = ui.paused() ? '' : game.lineHint(), grip = sim.grip, strained = sim.line.attached && !onRail && (grip < 0.995 || sim.line.F > sim.arcade?.GRIP_N);
+      const hint = ui.paused() ? '' : game.lineHint(), grip = sim.gripLeft(), strained = sim.line.attached && !onRail && (grip < 0.995 || sim.line.F > sim.arcade?.GRIP_N);
       el.arcGrip.hidden = !(strained || hint);
       if (!el.arcGrip.hidden) {
         const p = project(); el.arcGrip.style.transform = `translate(${p.x.toFixed(0)}px, ${p.y.toFixed(0)}px) translate(-50%, -100%)`;
