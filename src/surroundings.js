@@ -122,9 +122,9 @@ function createCCPSurroundings(THREE, environment = CCP_SURROUNDINGS) {
         ctx.beginPath();for(let j=0;j<5;j++){const a=j/5*Math.PI*2;const px=x+Math.cos(a)*r,py=y+Math.sin(a)*r*.7;j?ctx.lineTo(px,py):ctx.moveTo(px,py);}ctx.closePath();ctx.fill();ctx.stroke();
       } else {ctx.fillStyle=random()<.5?'rgba(40,48,28,.12)':'rgba(226,224,197,.15)';ctx.fillRect(x,y,1+random()*3,1+random()*3);}
     }
-    const tex=new THREE.CanvasTexture(canvas);tex.wrapS=tex.wrapT=THREE.RepeatWrapping;tex.anisotropy=4;return tex;
+    const tex=new THREE.CanvasTexture(canvas);tex.wrapS=tex.wrapT=THREE.RepeatWrapping;tex.anisotropy=4;tex.encoding=THREE.sRGBEncoding;return tex;
   };
-  const material=(color,map)=>new THREE.MeshLambertMaterial({color,map:map||null,side:THREE.DoubleSide});
+  const material=(color,map)=>new THREE.MeshStandardMaterial({color,map:map||null,side:THREE.DoubleSide,roughness:.92,metalness:0});
   const grass=material(0xffffff,texture('grass')), gravel=material(0xe3e0d2,texture('gravel')),
     rock=material(0xd5d3c3,texture('stone')), asphalt=material(0x62666a), pathMat=material(0x777c7a),
     concrete=material(0xb6b9b3), white=material(0xe4e5db), dark=material(0x4b5459),

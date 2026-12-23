@@ -24,7 +24,7 @@ const screenshots = path.resolve(__dirname, '../docs/screenshots');
   const start = async () => {
     await page.goto(base + '/dist/copenhagen_cable_park_sim.html');
     await page.waitForFunction(() => window.__ccpDebug);
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('r');   // start screen: R = realistic simulator (Enter starts the arcade mode)
     await page.waitForFunction(() => __ccpDebug.sim.t > 2.5 && getComputedStyle(document.getElementById('cover')).opacity === '0');
     await page.locator('#btnPlay').click();
     await page.evaluate(() => document.fonts.ready);
@@ -116,7 +116,7 @@ const screenshots = path.resolve(__dirname, '../docs/screenshots');
     await page.waitForFunction(() => window.__ccpDebug);
     assert.equal(await page.locator('#btnPanel').getAttribute('aria-expanded'), 'true', 'open state survives reload');
     assert.equal(Math.round(await page.locator('#telemetryPanel').evaluate(el => el.getBoundingClientRect().width)), 400, 'width survives reload');
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('r');   // start screen: R = realistic simulator (Enter starts the arcade mode)
     await page.waitForFunction(() => getComputedStyle(document.getElementById('cover')).opacity === '0');
     await page.locator('#btnPlay').click();
     await page.locator('#btnReset').click();

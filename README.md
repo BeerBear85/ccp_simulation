@@ -2,17 +2,45 @@
 
 Interactive 3D physics simulator of the full-size cable at Copenhagen Cable Park (CCP), in one self-contained HTML file (Three.js from a CDN).
 
-Open `dist/copenhagen_cable_park_sim.html` in a browser.
+Open `dist/copenhagen_cable_park_sim.html` in a browser. Two ways to ride:
+
+- **START: arcade mode.** One lap, trick score and combos. Easy to steer and jump; the skill is speed, balance and timing.
+- **REALISTIC: the full simulator**, unchanged, with gauges, graphs and settings (`R` on the start screen).
 
 ## Screenshots
 
-Start screen with shortcuts to ride the cable or watch the drone flyby demo.
+Arcade mode: balancing on the OA rail while the rope pulls, because the rider came in too slowly.
+
+![Arcade mode with speed bar, balance meter and rider on the OA rail](docs/screenshots/arcade-rail.png)
+
+Start screen with the arcade mode, the realistic simulator and the drone flyby demo.
 
 ![CCP Simulator start screen with Start and Drone Flyby buttons](docs/screenshots/start-screen.png)
 
 Demo rider mid-jump, seen from the Follow rider camera. Start **Drone flyby**, then select **Follow rider** to watch the demo from this perspective.
 
 ![Demo rider mid-jump with the Follow rider camera and live speed and line-force gauges](docs/screenshots/demo-jump-follow.png)
+
+## Arcade mode
+
+A layer on top of the same physics (`sim.setMode('arcade')`; constants in the `ARCADE` block of `src/physics.js`, score in `src/arcade.js`). The cable, rope, water and rail friction are the realistic model; what changes is what the rider must do himself. The realistic mode never reads these values.
+
+- **Speed decides the rails.** Each rail has a needed entry speed (`railNeed`: the rope's v_req plus part of what friction and the climb cost). Come in slower and the rope pulls the rider towards the cable; on most rails a few km/h too little is enough to slide off (OA is the forgiving one). The speed bar shows the need for the rail ahead. Speed comes from cutting across the water, late and hard.
+- **Balance on rails and boxes**, as in the old Tony Hawk games: the tilt is unstable and grows, ←/→ counter it. Too far = off the rail and the combo is lost, but it is no wipeout.
+- **Steering**: ←/→ give a heading 32° off the cable; let go and he rides straight along the cable again.
+- **Jump**: hold to crouch and charge, let go to pop (≈0.5 m tap, ≈0.9 m full), with a grace period of 0.12-0.15 s around take-off and touchdown. A jump that is up to 0.6 m too low still makes it onto a feature.
+- **Air**: ←/→ or Q/E spin; the board lines up with straight or switch when it is within 50° and no key is held. More than 55° off at touchdown, or a grab still held, is a wipeout; he is back on the cable after 1.5 s.
+- **Score**: tricks linked within 0.8 s of landing multiply. Lost on a wipeout or when sliding off. The best score is kept in the browser.
+
+| | Keyboard | Touch | Gamepad |
+|---|---|---|---|
+| Cut / spin / balance | ← → or A D | ◀ ▶ | stick, d-pad |
+| Jump (hold, let go) | Space, ↑ | JUMP | A |
+| Grab; boardslide on a rail | W, S, ↓ | TRICK | X, Y |
+| Spin | Q, E | ◀ ▶ | LB, RB |
+| Pause / restart | P, Esc / R | ❚❚ | Start |
+
+All arcade values are game tuning, checked with a simple keys-only bot (`tests/arcade.test.js`), not measurements.
 
 ## What it models
 
@@ -44,9 +72,11 @@ All constants are in the `PHYS` block at the top of `src/physics.js`, with unit 
 - **Control cabin, start and lounge**: reconstruction from the user's CCP photos and Google Earth views 9860–9864. The deck follows the through-jetty, with a road-side cabin, stepped seating, lattice mast, road access, two finger piers and a transverse walkway. Select **Start / lounge** for a paused orbit view, or open the simulator with `#start-area`. Dimensions are estimated; the launch retains its original world position, orientation and contact geometry independently of the deck. See `docs/start_area_model.md` for sources, assumptions and GLB export.
 
 - **Obstacle decals and algae** (appearance only, from the layout report's illustrations): printed lettering on OC, OE, OF, OG, OH and OI in a plain bold typeface (not the brands' logo artwork), fitted inside each face; green-brown algae at the water line on every obstacle, drawn in the obstacle shader from height. Shapes, sizes, positions and contact are unchanged.
+- **Light and materials**: colours are lit in linear light with sRGB output and ACES tone mapping; the sky is prefiltered into an environment map that lights every material. Everything solid casts shadows near the rider.
+- **Foam and spray**: a white track behind the board that spreads and breaks up, foam where features meet the water, and a splash on touchdown.
 - **Sky and sun**: gradient sky with sun disc, halo and drifting clouds, drawn at the far plane in one pass. Sun from the south-west, 26° up (late afternoon); the directional light and fog match it.
 - **Water**: Fresnel mix (scaled to 55 %, lake water is not a mirror) of the body colour and a softened planar reflection of the scene, blended 60/40 with the sky (mirror camera with an oblique near plane, as three.js `Reflector`), tiled ripple normals scaled with the wind, sun glitter, wake foam and the rider's shadow as a soft ellipse along the sun. With the reflection pass off, the water reflects the analytic sky.
-- **Shadows**: one 1024² shadow map in a 24 m box that follows the rider; only the rider casts, the dock, jetty, obstacles and grass receive.
+- **Shadows**: one shadow map in a box that follows the rider: 2048² over 64 m on High, 1024² over 32 m on Medium, none on Low. All solid objects cast and receive; on the water the rider's shadow stays the soft ellipse.
 - **Surroundings**: irregular channel and adjoining industrial basin traced from the supplied plan views, scaled by the marked 256.97 m segment. Includes a dam with an open water passage, stone slopes, shore path, curved road, sloping-roof landmark, power plant and white tanks. Heights and unmeasured detail remain estimates; see `docs/ccp_surroundings_implementation.md`.
 - **Quality** (Settings → Graphics quality): High (pixel ratio ≤ 2, reflection at ½ resolution, shadows), Medium (≤ 1.5, ⅓ resolution, shadows), Low (1, no reflection pass, no shadows). Auto starts at Medium on phones and High elsewhere and steps down one level after 3 s below ≈40 fps. A fixed choice is kept in `localStorage`.
 
@@ -56,12 +86,14 @@ All constants are in the `PHYS` block at the top of `src/physics.js`, with unit 
 |---|---|
 | `src/physics.js` | Physics core (constants, layout, simulator). Runs in Node and in the browser. |
 | `src/surroundings.js` | Calibrated shoreline and visual environment; shared water/road data for start access. |
+| `src/arcade.js`, `src/arcade.css` | Arcade mode: score, combos, run, on-screen display and input. The riding rules are in `physics.js`. |
 | `src/template.html` | UI, rendering and controls. `/*__PHYSICS__*/` is replaced by `physics.js` at build. |
 | `src/vest_texture.jpg` | Print of the rider's vest (Follow, photo of the back); inlined as a data URI by `build.py`. |
 | `src/face_texture.jpg` | The rider's face (photo of the user, cropped and feathered to skin colour); projected onto the front of the head, inlined by `build.py`. |
 | `build.py` | Builds `dist/copenhagen_cable_park_sim.html` (standalone) and `.frag.html` (artifact body). |
 | `dist/` | Built simulator. |
 | `tests/demo_autopilot.test.js` | The drone-flyby demo rider rides three laps without a fall in 0, 4 and 8 m/s wind, lands a tail grab and a 360 and slides OA; round the corners and to OA he stays below 38 km/h, 8 m out at TD, with a peak line force below 1 kN and the line force at TA rising slower than 5 kN/s; free riding with `FREE_RIDE_CORNERS` stays below 38 km/h, 8 m out at TD and below 0.75 kN. |
+| `tests/arcade.test.js` | Arcade rules: too slow = off the rail, balance needed, jump heights, 180/360, combos, one-lap run, and that the realistic mode is unchanged. |
 | `tests/copenhagen_cable_park_sim_validation.js` | Headless validation against the physics report (straight case, edge manoeuvre, time-step convergence, energy residual, pop, sensitivity, starts, release limit, corners, wind, tricks, rails). |
 | `analysis/` | CCP layout and obstacle analyses (source material). |
 | `docs/` | "Physics and Simulation of a Cable-Park Wakeboard Rider" report. |
@@ -71,7 +103,7 @@ All constants are in the `PHYS` block at the top of `src/physics.js`, with unit 
 ```bash
 python3 build.py
 python3 tests/test_build.py
-node --test tests/simulation_lifecycle.test.js tests/build_smoke.test.js tests/oe_geometry.test.js tests/demo_autopilot.test.js
+node --test tests/simulation_lifecycle.test.js tests/build_smoke.test.js tests/oe_geometry.test.js tests/demo_autopilot.test.js tests/arcade.test.js
 node tests/copenhagen_cable_park_sim_validation.js
 ```
 
@@ -114,7 +146,7 @@ dock jump and extra start stroke. Forces/work start at zero and are evaluated on
 Calling `reset()` again replays the copied scenario. `setStartMode('slide' | 'jump')` clears the
 custom scenario; the following reset starts from the selected dock position.
 
-## Controls
+## Controls (realistic mode)
 
 - ← / → (A/D): lean. ↑ / ↓: pop / crouch.
 - W / S: nose / tail grab in the air. Q / R: spin left / right.

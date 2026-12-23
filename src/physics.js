@@ -220,6 +220,59 @@ const PHYS = {
   LAND_VZ_MAX:  9.0,     // m/s    lodret landingshastighed der altid giver fald (~4 m frit fald). Antaget
 };
 
+/* =====================================================================
+ *  ARCADE MODE — a layer on top of the same simulator (sim.setMode('arcade')). The cable, the line, the water and the
+ *  speed on the rails are the physics above; what changes is what the rider has to do himself. The realistic mode never
+ *  reads these values. Design (user, 23 Dec 2026): the player keeps his balance on rails (as in the old Tony Hawk games),
+ *  and slides off a rail he hits without enough speed. All values are game tuning, not measurements.
+ * ===================================================================== */
+const ARCADE = {
+  // Constants of PHYS replaced while the arcade mode is on
+  phys: { CARVE_SLIP: 0.5, LEAN_RATE_DEG: 240, FALL_DEG: 999, PITCH_FALL_BACK: 999, PITCH_FALL_FWD: 999, BOTTOM_OUT_V: 99, LAND_VZ_MAX: 99 },
+  // Steering on the water: ←/→ ask for a heading relative to the cable; letting go rides straight along the cable
+  STEER_DEG: 32,         // °      heading off the cable direction with the key held
+  STEER_KP: 1.7,         // 1/s    heading error → turn rate
+  STEER_KD: 0.25,        // –      damping on the turn rate
+  TURN_PER_LEAN: 0.95,   // 1/s    turn rate per degree of lean at CARVE_SLIP 0.5 (measured headless)
+  CHORD: 18,             // m      "along the cable" = the chord of the cable over the rope's length, so corners turn smoothly
+  PHI_MAX: 50,           // °      lean limit (the arcade rider never topples)
+  BODY_W: 9,             // rad/s  how quickly the body is brought upright in the air and on features
+  // Jump: hold to crouch and charge, release to pop
+  POP_MIN: 2.2, POP_MAX: 4.6,   // m/s   take-off speed for a tap / a full charge (flat water ≈0.5 / 0.9 m)
+  POP_CHARGE: 0.45,      // s      time to a full charge
+  POP_KICKER: 0.4,       // –      share of the pop added on top of the ramp's own launch
+  POP_COYOTE: 0.12,      // s      a jump still counts this long after leaving the water/feature …
+  POP_BUFFER: 0.15,      // s      … and this long before touching down
+  // Air
+  SPIN_RATE: 340,        // °/s    turn rate with ←/→ (or Q/E) held: 180 from flat water, 360 from a kicker
+  SPIN_ACC: 2600,        // °/s²
+  STEER_SPIN_DELAY: 0.12,// s      ←/→ still held from the water start to spin this long after take-off
+  SPOT_DEG: 50,          // °      with no spin key held, the board lines up when within this of straight or switch
+  LAND_CLEAN: 25,        // °      off straight/switch at touchdown: clean …
+  LAND_MAX: 55,          // °      … sketchy up to here, a fall beyond
+  // Rails and boxes
+  STEP_AIR: 0.6,         // m      a jump that is this much too low still makes it onto the feature
+  GLANCE_V: 1.2,         // m/s    sideways speed off a feature's side when it is hit too low
+  RAIL_GLUE: 0.5,        // m      how far off the top he is still brought back onto a rail he is riding
+  RAIL_K: 60, RAIL_C: 14, RAIL_A: 18,  // lateral hold on the axis (1/s², 1/s, max m/s²)
+  AIM_U: 11, AIM_V: 2.0, AIM_A: 5,     // m, m, m/s²: gentle pull onto the axis just before a feature
+  // Balance: bal = −1 … 1, + = tipping to the right; ±1 = off the rail.
+  //   bal'' = BAL_UNSTABLE·bal − BAL_DAMP·bal' + BAL_CTRL·(←/→ + pull) + wobble,  pull = side pull of the line / BAL_PULL_N
+  //           + BAL_SLOW·(missing share of the needed speed) towards the cable
+  // The side pull is the line force of the simulator: with speed the rope is slack and pulls nothing; too slow and it
+  // comes taut and drags the rider towards the cable. At a pull of 1 no input can hold him any more;
+  // on most rails that takes only a few km/h less than railNeed (tests/arcade.test.js).
+  BAL_UNSTABLE: 5.5, BAL_DAMP: 1.6, BAL_CTRL: 6.5, BAL_WOBBLE: 1.6, BAL_PULL_N: 300, BAL_SLOW: 3.4,
+  BAL_PULL_TAU: 0.15,    // s      smoothing of the side pull
+  BAL_SLIDE: 1.25,       // –      a boardslide is this much harder to balance than a 50-50 (and pays more)
+  SLIP_V: 2.4,           // m/s    sideways speed when sliding off
+  NEED_K: 0.5,           // –      speed a rail needs: √(v_req² + NEED_K·2g(μL + H)), see railNeed
+  GLIDE: 0.45,           // –      share of the water drag taken off above the cable speed, so the speed from a cut lasts to the rail
+  V_MAX: 15,             // m/s    soft top speed (54 km/h)
+  SLACK_MIN: 0.75, SLACK_A: 5,   // –, m/s²: with a slack rope he is kept above this share of the cable speed
+  RESPAWN_BACK: 17.5,    // m      behind the carrier after a fall
+};
+
 /* Anlæggets geometri: hjul (kabelbane) målt i Google Earth; mastfødder på jetty/kyst/mole. */
 const ENVIRONMENT = typeof CCP_SURROUNDINGS !== 'undefined' ? CCP_SURROUNDINGS : require('./surroundings.js').environment;
 const LAYOUT = {
@@ -545,6 +598,17 @@ function createSim(opts = {}) {
     startMode: opts.startMode === 'jump' ? 'jump' : 'slide', releaseN: opts.releaseN ?? P.RELEASE_N,
   };
   sim.chop = buildChop(P, sim.wind);
+  // Mode: 'realistic' (default, the validated model) or 'arcade'. Switching is allowed mid-ride.
+  let A = null;
+  const realistic = Object.fromEntries(Object.keys(ARCADE.phys).map(k => [k, P[k]]));
+  sim.mode = 'realistic'; sim.arcade = null; sim.events = [];
+  sim.setMode = m => {
+    A = m === 'arcade' ? { ...ARCADE, ...opts.arcade } : null;
+    Object.assign(P, realistic, A ? A.phys : null);
+    sim.mode = A ? 'arcade' : 'realistic'; sim.arcade = A; sim.events.length = 0;
+    Object.assign(sim, { steerIn: 0, jumpIn: false, bal: 0, balV: 0, charge: 0, _railS: null, _slipOb: null, _slide: 0, _align: false });
+  };
+  const emit = (type, data) => { sim.events.push({ type, t: sim.t, ...data }); if (sim.events.length > 64) sim.events.shift(); };
   // Start dock geometry: u along the carpet axis (0 = centre), v across; surface height h(u)
   const DK = { ax: P.DOCK_DIR[0], ay: P.DOCK_DIR[1] };
   function dockAt(x, y) {
@@ -607,7 +671,11 @@ function createSim(opts = {}) {
       jump: null, trail: [], _trailT: -1, windup: 0, windDir: 0, switchStance: false, grab: { type: 0, reach: 0 },
       _cop: 0, _thRef: undefined, _phiRef: undefined, _Nprev: 0, _Izz: null, _IzzPrev: null,
       _rail: null, _railRun: null, _railBase: 0, _onRail: false, _onDock: true,
+      // arcade state (idle in the realistic mode)
+      steerIn: 0, jumpIn: false, charge: 0, bal: 0, balV: 0, _jumpWas: false, _popAsk: -9, _popT: -9, _supT: -9, _pull: 0,
+      _vApp: 0, _slide: 0, _slideWas: 0, _railS: null, _slipOb: null, _align: false, _airT: 0,
     });
+    sim.events.length = 0;
     if (initialState) {
       for (const [key, value] of Object.entries(initialState.rider ?? {})) {
         if (!(key in sim.rider) || !Number.isFinite(value)) throw new TypeError(`Invalid initial rider field: ${key}`);
@@ -751,6 +819,157 @@ function createSim(opts = {}) {
     return out;
   }
 
+  /* ---------- Arcade layer (only called with A set) ---------- */
+  const wrapPi = a => Math.atan2(Math.sin(a), Math.cos(a));
+  function chordYaw() { const a = pathAt(path, sim.carrier.s - A.CHORD), b = pathAt(path, sim.carrier.s); return Math.atan2(b.y - a.y, b.x - a.x); }
+  function arcadeControls(dt) {
+    const R = sim.rider, st = Math.max(-1, Math.min(1, sim.steerIn));
+    // ←/→ → wanted heading → turn rate → lean. The board frame flips when riding switch; the heading already accounts for it.
+    const err = wrapPi(R.psi - (chordYaw() - st * A.STEER_DEG * D2R)) / D2R;                       // + = heading too far left → lean right
+    const onWater = !sim.jump && !sim._onRail && !sim._onDock;
+    const lean = onWater ? (A.STEER_KP * err + A.STEER_KD * R.r / D2R) / A.TURN_PER_LEAN : 0;
+    sim.leanCmdIn = Math.max(-P.LEAN_MAX_DEG, Math.min(P.LEAN_MAX_DEG, lean)) * D2R;
+    // Jump: hold = crouch and charge, release = pop
+    if (sim.jumpIn) sim.charge = Math.min(1, sim.charge + dt / A.POP_CHARGE);
+    if (!sim.jumpIn && sim._jumpWas) sim._popAsk = sim.t;
+    sim._jumpWas = !!sim.jumpIn;
+    const sincePop = sim.t - sim._popT;
+    sim.legCmdIn = sim.grab.type ? P.GRAB_LEG : sim.jumpIn ? P.LEG_NOM - (P.LEG_NOM - P.LEG_MIN - 0.04) * Math.min(1, 1.4 * sim.charge)
+      : sincePop < 0.16 ? P.LEG_MAX - 0.01 : sim.jump && sincePop < 0.55 ? 0.68 : sim.legBase;
+  }
+  // Speed (m/s) to bring onto a rail: v_req keeps the rope from pulling at the moment of contact (rails report); friction over
+  // the length and the climb to the top cost speed on the way. NEED_K < 1 because a good rider can hold some side pull.
+  sim.railNeed = function (ob) {
+    const vr = sim.railPreview(ob), mu = ob.type === 'rail' ? P.MU_RAIL : P.MU_SLIDE, K = (sim.arcade || ARCADE).NEED_K;
+    if (vr == null || !isFinite(vr)) return sim.cableSpeed;
+    return Math.sqrt(Math.max(vr, 0.9 * sim.cableSpeed) ** 2 + K * 2 * P.G * (mu * ob.L + ob.H));
+  };
+  function slideOff(ob, side, slow) {      // side: + = to the right of the direction of travel
+    const R = sim.rider, k = side * A.SLIP_V;
+    R.vx += ob.ay * k; R.vy -= ob.ax * k; R.vz = Math.max(R.vz, 0.6);
+    sim._slipOb = ob; ob.inContact = false; sim._align = true;
+    if (sim._railS) Object.assign(sim._railS, { result: 'slip', side, slow });
+  }
+  function arcadeForces(dt, c) {
+    const R = sim.rider, { supported, onRail, railC, F, d } = c;
+    // Lateral hold: on a feature, or a gentle pull onto the axis just before one (off while the player steers away)
+    let best = null;
+    if (sim.obstaclesOn) for (const ob of sim.obs) {
+      if (ob === sim._slipOb) continue;
+      const rx = R.x - ob.x, ry = R.y - ob.y, u = rx * ob.ax + ry * ob.ay, v = -rx * ob.ay + ry * ob.ax, on = ob.inContact;
+      const near = u > -ob.L / 2 - A.AIM_U && u < 0.2 * ob.L && Math.abs(v) < A.AIM_V && R.vx * ob.ax + R.vy * ob.ay > 3 && sim.steerIn * v <= 0.05;
+      if ((on || near) && (!best || (on && !best.on) || (on === best.on && Math.abs(v) < Math.abs(best.v)))) best = { ob, v, on };
+    }
+    if (best) {
+      const { ob, v, on } = best, vd = -R.vx * ob.ay + R.vy * ob.ax, rail = on && onRail, am = rail ? A.RAIL_A : A.AIM_A;
+      const a = Math.max(-am, Math.min(am, rail ? -A.RAIL_K * (v + 0.12 * sim.bal) - A.RAIL_C * vd : -10 * v - 6 * vd));
+      R.vx -= ob.ay * a * dt; R.vy += ob.ax * a * dt;
+    }
+    // A slack rope (inside of a corner) never leaves him dead in the water
+    if (c.inWater && sim.line.slack && !sim._onDock && sim.t > 4) { const V = Math.hypot(R.vx, R.vy);
+      if (V < A.SLACK_MIN * sim.cableSpeed) { const y = chordYaw(); R.vx += Math.cos(y) * A.SLACK_A * dt; R.vy += Math.sin(y) * A.SLACK_A * dt; } }
+    if (c.inWater) { const V = Math.hypot(R.vx, R.vy); if (V > sim.cableSpeed) { const k = A.GLIDE * c.drag / (P.RIDER_MASS * V) * dt; R.vx += R.vx * k; R.vy += R.vy * k; }
+      if (V > A.V_MAX) { const k = Math.min(1, 6 * dt) * (1 - A.V_MAX / V); R.vx -= R.vx * k; R.vy -= R.vy * k; } }
+    // Balance on a rail or box
+    if (onRail) {
+      const ob = railC.ob, side = -(-d[0] * ob.ay + d[1] * ob.ax);                                 // + = the line pulls to the right
+      sim._pull += (F * side - sim._pull) * Math.min(1, dt / A.BAL_PULL_TAU);
+      const hard = sim._slide ? A.BAL_SLIDE : 1, t = sim.t, S = sim._railS,
+        miss = S ? Math.max(0, 1 - S.vIn / S.need) : 0, pull = Math.max(-2, Math.min(2, sim._pull / A.BAL_PULL_N + A.BAL_SLOW * miss * Math.sign(ob.off || 1)));
+      sim._pullN = pull;
+      const wob = A.BAL_WOBBLE * (Math.sin(2.1 * t + ob.x) + 0.6 * Math.sin(3.7 * t + 1.3 * ob.y));
+      sim.balV += (A.BAL_UNSTABLE * hard * sim.bal - A.BAL_DAMP * sim.balV + A.BAL_CTRL * (sim.steerIn + pull) + wob * hard) * dt;
+      sim.bal += sim.balV * dt;
+      if (Math.abs(sim.bal) >= 1) { const sd = Math.sign(sim.bal), slow = Math.abs(pull) > 0.35 && Math.sign(pull) === sd; slideOff(ob, sd, slow); sim.bal = sim.balV = 0; }
+    } else if (!sim._railS) { sim.bal = sim.balV = 0; sim._pull = 0; }
+    // Jump, with a grace period on both sides of the contact
+    if (supported) sim._supT = sim.t;
+    if (sim.t - sim._popAsk < A.POP_BUFFER && sim.t - sim._supT < A.POP_COYOTE && sim.t - sim._popT > 0.35 && !sim._onDock) {
+      const pop = A.POP_MIN + (A.POP_MAX - A.POP_MIN) * sim.charge, up = Math.max(0, R.vz), launch = railC && LAUNCH_TYPES.includes(railC.ob.type);
+      R.vz = launch || up > 1.5 ? up + A.POP_KICKER * pop : 0.5 * up + pop;
+      R.legv = Math.max(0, R.legv);                                          // the pop starts from the bottom of the crouch
+      sim._popT = sim.t; sim._popAsk = -9; sim._popN = sim.charge; sim.charge = 0;
+      for (const ob of sim.obs) ob.inContact = false;
+      if (sim._railS && !sim._railS.result) sim._railS.result = 'jump';
+      emit('pop', { charge: sim._popN });
+    }
+    if (!sim.jumpIn && sim.t - sim._popAsk > A.POP_BUFFER) sim.charge = 0;
+  }
+  function arcadeSpin(dt) {
+    const R = sim.rider, ta = sim.t - sim.jump.t0, acc = A.SPIN_ACC * D2R * dt;
+    const key = sim.spinIn || (ta > A.STEER_SPIN_DELAY && !sim._align ? -Math.sign(Math.round(sim.steerIn)) : 0);   // + = left
+    let want = key * A.SPIN_RATE * D2R;
+    if (!key) {                                                              // spot the landing: straight or switch, whichever is near
+      const e = wrapPi(R.psi - Math.atan2(R.vy, R.vx)), ba = Math.abs(e) <= Math.PI / 2 ? e : e - Math.PI * Math.sign(e);
+      if (sim._align || Math.abs(ba) < A.SPOT_DEG * D2R) want = Math.max(-A.SPIN_RATE * D2R, Math.min(A.SPIN_RATE * D2R, -9 * ba));
+    }
+    R.r += Math.max(-acc, Math.min(acc, want - R.r));
+  }
+  function arcadeLanding(J, dur, onFeature) {
+    const R = sim.rider, L = sim.line, G = sim.grab, e = wrapPi(R.psi - Math.atan2(R.vy, R.vx)), off = Math.min(Math.abs(e), Math.PI - Math.abs(e)) / D2R;
+    const fall = why => { L.attached = false; sim.out.fall = why; emit('fall', { why }); };
+    const grabs = Object.entries(J.grabs).filter(([, t]) => t >= P.GRAB_MIN).map(([k]) => k);
+    if (dur > 0.18 && G.reach > 0.5) return fall(`Landed still holding the ${G.type > 0 ? 'nose' : 'tail'}`);
+    if (!onFeature && Math.hypot(R.vx, R.vy) > 2 && off > A.LAND_MAX) return fall(`Landed sideways (${off.toFixed(0)}° off)`);
+    if (Math.abs(e) > Math.PI / 2) {                                         // switch: flip the twin-tip board's frame
+      R.psi += Math.PI; sim.switchStance = !sim.switchStance; R.phi = -R.phi; R.p = -R.p; R.ankle = -R.ankle; sim.leanCmd = -sim.leanCmd; sim._thRef = undefined;
+      if (onFeature) sim._onRail = false;                                    // read the rail stance again in the new frame
+    }
+    const turns = Math.abs(J.rot) / Math.PI, deg = Math.floor(turns + (onFeature ? 0.25 : 0.35)) * 180;
+    const name = [deg ? `${deg} ${J.rot > 0 ? 'left' : 'right'}` : '', ...grabs].filter(Boolean).join(' + ') || 'Straight air';
+    if (dur > 0.18) {
+      sim.out.lastTrick = { name, deg, dir: Math.sign(J.rot), grabs, dur, t: sim.t, switchLanding: sim.switchStance };
+      emit('land', { name, deg, grabs, dur, h: J.hmax, from: J.from, popped: J.popped, clean: onFeature || off <= A.LAND_CLEAN, off, onFeature });
+    }
+    if (!onFeature && off > A.LAND_CLEAN) { R.vx *= 0.85; R.vy *= 0.85; }
+    sim._align = false;
+  }
+  function arcadeRailRun(onRail, railC) {   // one visit to a rail/box: reported once, small bounces included
+    const S = sim._railS, R = sim.rider;
+    sim._vApp = Math.max(Math.hypot(R.vx, R.vy), sim._vApp - 4 * P.DT);        // approach speed: what he had just before the board met the ramp
+    if (sim.jump && sim.jump.popped == null) sim.jump.popped = sim.t - sim._popT < 0.2;
+    if (sim._slipOb && !sim.jump) { const o = sim._slipOb, rx = R.x - o.x, ry = R.y - o.y, u = rx * o.ax + ry * o.ay, v = -rx * o.ay + ry * o.ax;
+      if (u > o.L / 2 + 1 || Math.abs(v) > o.W / 2 + 1.5) sim._slipOb = null; }
+    if (onRail && sim._slipOb !== railC.ob) {
+      if (!S) {
+        const v = sim._vApp;
+        sim.bal = 0; sim.balV = 0; sim._pull = 0;
+        sim._railS = { ob: railC.ob, name: railC.ob.name, t0: sim.t, tOn: sim.t, vIn: v, need: sim.railNeed(railC.ob), u0: railC.u, u: railC.u, slideT: 0, popped: sim.t - sim._popT < 1.6, result: null };
+        emit('railOn', { name: railC.ob.name, vIn: v, need: sim._railS.need, popped: sim._railS.popped, slide: !!sim._slide });
+      } else { if (S.ob !== railC.ob) { S.ob = railC.ob; S.u0 = railC.u; } S.tOn = sim.t; S.u = railC.u; if (sim._slide) S.slideT += P.DT; if (S.result === 'jump' && sim.t - sim._popT > 0.2) S.result = null; }
+      if (sim._slide && !sim._slideWas) emit('slide', { name: railC.ob.name });
+      sim._slideWas = sim._slide;
+    } else if (S && (S.result === 'slip' || S.result === 'jump' || sim.t - S.tOn > 0.12 || !sim.line.attached)) {
+      const dur = S.tOn - S.t0, result = S.result || (S.u > S.ob.L / 2 - 0.9 ? 'end' : 'off');
+      if (dur > 0.12 || result === 'slip') emit('railOff', { name: S.name, dur, slideT: S.slideT, vIn: S.vIn, need: S.need, result, slow: !!S.slow, side: S.side || 0, dist: S.u - S.u0 });
+      if (result !== 'jump') sim._align = true;                              // off the end or the side: the board lines up by itself
+      sim._railS = null; sim._slide = 0; sim._slideWas = 0;
+    }
+  }
+  function arcadeFallen(dt) {               // after a fall: he skids to a stop and floats until the respawn
+    const R = sim.rider, o = sim.out, k = Math.exp(-(R.z < 0.1 ? 1.9 : 0.1) * dt), WS = sim.waterAt(R.x, R.y, sim.t, 1, 0, 1);
+    R.vx *= k; R.vy *= k; R.vz += (R.z > WS.eta - 0.25 ? -P.G : 9) * dt; if (R.z < WS.eta) R.vz *= Math.exp(-5 * dt);
+    R.x += R.vx * dt; R.y += R.vy * dt; R.z = Math.max(-0.9, R.z + R.vz * dt);
+    R.phi += (1.35 * Math.sign(R.phi || 1) - R.phi) * Math.min(1, 5 * dt); R.r *= Math.exp(-2 * dt); R.psi += R.r * dt;
+    R.theta *= Math.exp(-3 * dt); R.p = R.q = R.legv = 0; R.leg += (0.7 - R.leg) * Math.min(1, 4 * dt);
+    sim.jump = null; sim._onRail = false; sim._rail = null; sim._railS = null; sim.bal = sim.balV = 0; sim.charge = 0; sim._vApp = 0; sim.grab = { type: 0, reach: 0 };
+    sim.line.F = 0; sim.line.slack = true; sim.cable.f = [0, 0, 0]; for (const ob of sim.obs) ob.inContact = false;
+    Object.assign(o, { V: Math.hypot(R.vx, R.vy, R.vz), Vc: sim.cableSpeed, inWater: R.z < WS.eta, air: false, contact: '', rail: null, warn: false, dock: false, lift: 0, drag: 0, eta: WS.eta, Fc: 0 });
+    sim.t += dt;
+  }
+  // Boardslide on/off while on a rail (any trick key)
+  sim.toggleSlide = dir => { if (A && sim._onRail) sim._slide = sim._slide ? 0 : (dir || 1); };
+  // Back on the cable after a fall, without stopping the carrier or the clock
+  sim.respawn = function () {
+    const C = sim.carrier, back = A ? A.RESPAWN_BACK : 17.5, a = pathAt(path, C.s - back), yaw = Math.atan2(C.y - a.y, C.x - a.x), V = sim.cableSpeed, old = sim.rider;
+    for (const k of Object.keys(old)) old[k] = 0;
+    Object.assign(old, { x: a.x, y: a.y, z: -0.05, vx: Math.cos(yaw) * V, vy: Math.sin(yaw) * V, psi: yaw, theta: 0.05, tau: 0.1, leg: P.LEG_NOM });
+    Object.assign(sim, { jump: null, windup: 0, switchStance: false, leanCmd: 0, legCmd: P.LEG_NOM, legCmdIn: P.LEG_NOM, strokeMax: P.ARM_TRAVEL, charge: 0, bal: 0, balV: 0,
+      _popAsk: -9, _railS: null, _slipOb: null, _slide: 0, _align: false, _onRail: false, _rail: null, _railRun: null, _thRef: undefined, _phiRef: undefined, _cop: 0, _onDock: false, _IzzPrev: null });
+    sim.grab = { type: 0, reach: 0 }; Object.assign(sim.line, { attached: true, over: 0 }); sim.out.fall = ''; sim.out.contact = '';
+    for (const ob of sim.obs) ob.inContact = false;
+  };
+
   sim.step = function () {
     const dt = P.DT, R = sim.rider, C = sim.carrier, m = P.RIDER_MASS, L = sim.line;
     // 1) Carrier: kinematisk, konstant hastighed langs kablet (inkl. buer om hjulene)
@@ -770,9 +989,11 @@ function createSim(opts = {}) {
       Object.assign(CB, { k, a, Ls, s0: isLine ? g.s0 : null });
       const T = sim.tow;
       Object.assign(sim.towPt, { x: T.x + CB.dL * nx, y: T.y + CB.dL * ny, z: P.CABLE_HEIGHT + CB.dZ, vx: T.vx + CB.vL * nx, vy: T.vy + CB.vL * ny, vz: CB.vZ }); }
+    if (A && !L.attached) { arcadeFallen(dt); return; }
+    if (A) arcadeControls(dt);
     // 2) Ønsket læn: rate-begrænset
     const maxd = P.LEAN_RATE_DEG * D2R * dt, lim = P.LEAN_MAX_DEG * D2R;
-    const want = Math.max(-lim, Math.min(lim, sim.leanCmdIn * (sim.switchStance ? -1 : 1)));   // riding switch: the board frame is reversed
+    const want = Math.max(-lim, Math.min(lim, sim.leanCmdIn * (sim.switchStance && !A ? -1 : 1)));   // riding switch: the board frame is reversed
     sim.leanCmd += Math.max(-maxd, Math.min(maxd, want - sim.leanCmd));
     // Boardets akser
     const hx = Math.cos(R.psi), hy = Math.sin(R.psi);
@@ -844,7 +1065,7 @@ function createSim(opts = {}) {
     const MrollW = inWater ? -P.ROLL_C_W * V * R.p : 0;
     const { lift, drag, beta, rCarve, trim, lw, Df } = H;
     // 5a) I luften: rideren drejer boardet ind mod flyveretningen før landing (fødder/hofter)
-    if (!inWater && L.attached && V > 2 && !sim._onRail) {
+    if (!A && !inWater && L.attached && V > 2 && !sim._onRail) {
       // heading error to the nearest of straight or switch (twin-tip board): + = nose left of the flight direction
       const e0 = Math.atan2(Math.sin(R.psi - Math.atan2(R.vy, R.vx)), Math.cos(R.psi - Math.atan2(R.vy, R.vx)));
       const ba = Math.abs(e0) <= Math.PI / 2 ? e0 : e0 - Math.PI * Math.sign(e0);
@@ -853,7 +1074,7 @@ function createSim(opts = {}) {
         Mz += -Math.max(-P.PIVOT_TAU_MAX, Math.min(P.PIVOT_TAU_MAX, P.PIVOT_K * 2 * ba)) - 20 * R.r;
     }
     // Spin in the air: the only external yaw torque available is the line, via the handle held off to the side
-    if (sim.jump && L.attached && sim.spinIn) Mz += sim.spinIn * Math.min(P.SPIN_TAU_MAX, F * P.SPIN_LEVER);
+    if (!A && sim.jump && L.attached && sim.spinIn) Mz += sim.spinIn * Math.min(P.SPIN_TAU_MAX, F * P.SPIN_LEVER);
     // 5b) Obstakler: penalty-kontakt med normalkraft + Coulomb-friktion (angriber i boardet)
     let contactName = '', Fc = 0, railC = null, Mobs = 0;   // Mobs: pitch moment of a feature reaction acting off the board centre (+ = back)
     if (L.attached && sim.obstaclesOn) for (const ob of sim.obs) {
@@ -864,12 +1085,24 @@ function createSim(opts = {}) {
       const span = 0.5 * P.BOARD_LEN * Math.abs(sA) + 0.5 * P.BOARD_BEAM * Math.abs(cA);
       const reach = 0.5 * P.BOARD_LEN * Math.abs(cA), spanV = 0.5 * P.BOARD_LEN * Math.abs(sA) + 0.5 * P.BOARD_BEAM * Math.abs(cA);
       const hp_ = Math.abs(v) <= halfWAt(ob, u) + span ? surfaceAt(ob, u, v, reach, spanV) : null;
+      // Arcade: on a rail the board follows the kinks in its top instead of flying off them (a jump leaves it as usual)
+      if (A && hp_ && sim._railS && sim._railS.ob === ob && sim._slipOb !== ob && R.z >= hp_[0] && R.z - hp_[0] < A.RAIL_GLUE && sim.t - sim._popT > 0.3 && hp_[0] > 0.1) {
+        R.z = hp_[0] - 0.008; R.vz = Math.min(R.vz, hp_[1] * (R.vx * ob.ax + R.vy * ob.ay)); ob.inContact = true;
+      }
       if (!hp_ || R.z >= hp_[0]) { ob.inContact = false; continue; }
-      const pen = hp_[0] - R.z;
+      let pen = hp_[0] - R.z;
+      if (A && !ob.inContact) {
+        if (sim._slipOb === ob) continue;                                   // just slid off this one: past it on its side
+        if (pen > (sim.jump ? A.STEP_AIR : P.STEP_MAX)) {                   // too low for the top: glance off the side, no fall
+          const sd = Math.sign(v) || 1, vv = -R.vx * ob.ay + R.vy * ob.ax, dv = sd * Math.max(0, A.GLANCE_V - sd * vv);
+          R.vx -= ob.ay * dv; R.vy += ob.ax * dv; continue;
+        }
+        R.z = Math.max(R.z, hp_[0] - 0.02); R.vz = Math.max(R.vz, -1.5); pen = hp_[0] - R.z;
+      }
       if (!ob.inContact && pen > P.STEP_MAX) {   // ramte en kant/side: kollision
         L.attached = false; sim.out.fall = `Collision with ${ob.name}`; ob.inContact = false; break;
       }
-      ob.inContact = true;
+      ob.inContact = true; if (A) pen = Math.min(pen, 0.12);
       const sl = hp_[1], sv = hp_[2], nl = Math.hypot(sl, sv, 1);        // along-axis and lateral (to the left) slope
       const n = [(-sl * ob.ax + sv * ob.ay) / nl, (-sl * ob.ay - sv * ob.ax) / nl, 1 / nl];
       const vn = R.vx * n[0] + R.vy * n[1] + R.vz * n[2];
@@ -905,8 +1138,11 @@ function createSim(opts = {}) {
       // Board orientation on the rail: the feet hold 50-50 (along the rail) or, with Q/R held, a boardslide (90°).
       // Coulomb friction of a line contact resists pivoting with μN·ℓ/4 (ℓ = patch length along the rail).
       const rel = Math.atan2(railC.sA, railC.cA);
-      if (!sim._onRail) sim._railBase = Math.abs(rel) < Math.PI / 2 ? 0 : Math.PI;
-      const tgt = sim._railBase + (sim.spinIn || 0) * P.SLIDE_ANGLE * D2R, err = Math.atan2(Math.sin(tgt - rel), Math.cos(tgt - rel));
+      if (!sim._onRail) {
+        sim._railBase = Math.abs(rel) < Math.PI / 2 ? 0 : Math.PI;
+        if (A) { sim._slide = Math.abs(Math.sin(rel)) > 0.7 ? Math.sign(rel) * (sim._railBase ? -1 : 1) : 0; }   // landed across the rail: a boardslide
+      }
+      const tgt = sim._railBase + (A ? sim._slide : sim.spinIn || 0) * P.SLIDE_ANGLE * D2R, err = Math.atan2(Math.sin(tgt - rel), Math.cos(tgt - rel));
       Mz += Math.max(-P.PIVOT_TAU_MAX, Math.min(P.PIVOT_TAU_MAX, P.PIVOT_K * err)) - 20 * R.r - railC.mu * railC.N * railC.len / 4 * Math.tanh(R.r / 0.2);
     }
     sim._onRail = onRail; sim._rail = railC;
@@ -960,7 +1196,11 @@ function createSim(opts = {}) {
       const aRate = P.ANKLE_RATE * D2R * dt, aMax = P.ANKLE_MAX * D2R;
       const aWant = supported ? 0 : Math.max(-aMax, Math.min(aMax, -R.phi));        // i luften: fladt board til landing
       R.ankle += Math.max(-aRate, Math.min(aRate, aWant - R.ankle));
-      R.p += tRoll / (BI.roll + P.ROLL_I_BOARD) * dt; R.phi += R.p * dt;
+      if (A && (railMode || !supported)) {                                  // arcade: upright in the air, leaning with the balance on a rail
+        const w = A.BODY_W, ref = onRail ? 0.35 * sim.bal : 0;
+        R.p += (w * w * (ref - R.phi) - 2 * w * R.p) * dt; R.phi += R.p * dt;
+      } else { R.p += tRoll / (BI.roll + P.ROLL_I_BOARD) * dt; R.phi += R.p * dt; }
+      if (A && Math.abs(R.phi) > A.PHI_MAX * D2R) { R.phi = Math.sign(R.phi) * A.PHI_MAX * D2R; R.p = 0; }
     } else { R.p = 0; R.phi += (Math.PI / 2 * Math.sign(R.phi || 1) - R.phi) * Math.min(1, 3 * dt); }
     // 6b) Fore–aft balance (body pitch in the board's plane). The water reaction must pass through the centre of mass:
     //     the rider aims for θ_ref = atan(backward water force / normal force), offset by the foot-pressure input, and
@@ -998,8 +1238,10 @@ function createSim(opts = {}) {
       const rest = tWant - tp, hWant = Math.abs(Fperp) > 50 ? Math.max(-P.HANDLE_RANGE, Math.min(P.HANDLE_RANGE, -rest / Fperp)) : 0;
       R.hOff = (R.hOff || 0) + Math.max(-P.HANDLE_RATE * dt, Math.min(P.HANDLE_RATE * dt, hWant - (R.hOff || 0)));
       const Mp = (supported ? Mline + Mw + tp : Mline) - P.PITCH_C * R.q;
-      R.q += Mp / (BI.pitch + P.PITCH_I_BOARD) * dt; R.theta += R.q * dt;     // in the air: angular momentum is kept (report 6.2)
-      if (!supported) {
+      if (A) { const w = A.BODY_W; R.q += (w * w * ((supported && !railMode ? thRef : P.AIR_LEVEL * D2R) - R.theta) - 2 * w * R.q) * dt; }
+      else R.q += Mp / (BI.pitch + P.PITCH_I_BOARD) * dt;
+      R.theta += R.q * dt;     // in the air: angular momentum is kept (report 6.2)
+      if (!supported && !A) {
         // In the air the rider holds the board level: hips and knees swing the legs (board) under the body, so the
         // feet→CoM axis θ moves towards AIR_LEVEL relative to the rotating body, within ±AIR_SWING_MAX at AIR_SWING_RATE.
         const lim = P.AIR_SWING_MAX * D2R, sw0 = R.swing || 0;
@@ -1037,17 +1279,19 @@ function createSim(opts = {}) {
     const Pline = dot(Fl, vU), Pwater = (Fw[0]) * R.vx + (Fw[1]) * R.vy + (Fw[2] + mb * P.G) * R.vz;
     const Pair = (Fo[0]) * vU[0] + (Fo[1]) * vU[1] + (Fo[2] + mu * P.G) * vU[2], Pmus = Fleg * R.legv;
     const EN = sim.energy; EN.lineWork += Pline * dt; EN.waterWork += Pwater * dt; EN.airWork += Pair * dt; EN.muscleWork += Pmus * dt;
+    if (A && L.attached) arcadeForces(dt, { supported, onRail, railC, railMode, inWater, F, d, drag: H.drag + H.lift * Math.sin(H.trim) });
     R.vx += (aPerp[0] + aN_b * nrm[0]) * dt; R.vy += (aPerp[1] + aN_b * nrm[1]) * dt; R.vz += (aPerp[2] + aN_b * nrm[2]) * dt;
     R.legv += legAcc * dt; R.leg += R.legv * dt;
     R.x += R.vx * dt; R.y += R.vy * dt; R.z += R.vz * dt;
     if (L.attached && R.leg < P.LEG_MIN - 0.02 && R.legv < -P.BOTTOM_OUT_V) { L.attached = false; sim.out.fall = `Knees bottomed out (${(-R.legv).toFixed(1)} m/s)`; }
     sim._Izz = P.YAW_I_FROM_BODY ? Izz : P.RIDER_IZZ;
-    if (sim.jump && sim._IzzPrev) R.r *= sim._IzzPrev / sim._Izz;               // in the air: I·ω conserved when tucking/extending
+    if (!A && sim.jump && sim._IzzPrev) R.r *= sim._IzzPrev / sim._Izz;               // in the air: I·ω conserved when tucking/extending
     sim._IzzPrev = sim._Izz;
-    R.r += Mz / sim._Izz * dt; R.psi += R.r * dt;
+    if (A && sim.jump && !onRail) arcadeSpin(dt); else R.r += Mz / sim._Izz * dt;
+    R.psi += R.r * dt;
     if (R.z < -1.5) { R.z = -1.5; R.vz = Math.max(0, R.vz); }
     // 8) Fald: håndtag glipper ved ryk, eller for meget læn
-    if (L.attached) {
+    if (L.attached && !A) {
       const relN = sim.releaseN * (sim.grab.reach > 0 ? P.GRAB_GRIP : 1);          // one hand off the handle while grabbing
       L.over = F > relN ? L.over + dt : 0;
       if (L.over > P.RELEASE_TIME) { L.attached = false; sim.out.fall = `Lost the cable: ${F.toFixed(0)} N > ${(relN / 1000).toFixed(1)} kN limit${relN < sim.releaseN ? ' (one hand)' : ''}`; }
@@ -1065,7 +1309,7 @@ function createSim(opts = {}) {
     }
     if (airborne && !sim.jump) {
       sim.jump = { t0: sim.t, hmax: R.z, from: sim.out.contact || 'water', rot: 0, grabs: {} };
-      if (sim.windup > 0.05) R.r += sim.windDir * P.SPIN_POP * sim.windup;       // take-off twist against the lip
+      if (sim.windup > 0.05 && !A) R.r += sim.windDir * P.SPIN_POP * sim.windup;       // take-off twist against the lip
       sim.windup = 0;
     }
     // Grabs (only in the air): the hand travels to the nose/tail, then the grab time counts
@@ -1078,7 +1322,8 @@ function createSim(opts = {}) {
       if (!airborne) {
         const dur = sim.t - sim.jump.t0, J = sim.jump;
         if (dur > 0.15) sim.out.lastAir = { dur, hmax: J.hmax, from: J.from, vz: R.vz };
-        if (L.attached) {
+        if (L.attached && A) arcadeLanding(J, dur, onRail || railMode);
+        else if (L.attached) {
           const vh = Math.atan2(R.vy, R.vx), e = Math.atan2(Math.sin(R.psi - vh), Math.cos(R.psi - vh)), off = Math.min(Math.abs(e), Math.PI - Math.abs(e));
           if (R.vz < -P.LAND_VZ_MAX) { L.attached = false; sim.out.fall = `Hard landing: ${(-R.vz).toFixed(1)} m/s vertical`; }
           else if (G.reach > 0.3) { L.attached = false; sim.out.fall = `Landed still holding the ${G.type > 0 ? 'nose' : 'tail'}`; }
@@ -1098,6 +1343,7 @@ function createSim(opts = {}) {
         sim.jump = null;
       }
     }
+    if (A) arcadeRailRun(onRail, railC);
     // 9) Output
     sim.cable.f = L.attached ? [-F * d[0], -F * d[1], -F * d[2]] : [0, 0, 0];   // reaction on the cable, used next step
     L.F = F; L.stretch = e; L.slack = !L.attached || e <= 0; L.hp = hp;   // stretch ≤ 0: only the sag holds the rope (a few N)
@@ -1151,6 +1397,7 @@ function createSim(opts = {}) {
     return lt > 0.05 ? lv / lt : Infinity;
   };
   sim.reset();
+  if (opts.mode === 'arcade') sim.setMode('arcade');
   return sim;
 }
 
@@ -1303,4 +1550,4 @@ function createAutopilot(sim, opts = {}) {
   return ap;
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { PHYS, LAYOUT, createSim, createAutopilot, DEMO_PLAN, DEMO_CORNERS, FREE_RIDE_CORNERS, FREE_RIDE_GAINS, CORNER_DEFAULT, DEMO_SETTINGS, buildPath, pathAt, profileAt, halfWAt, surfaceAt, LAUNCH_TYPES, bodyInertia, legForceMax, kneeGeom };
+if (typeof module !== 'undefined' && module.exports) module.exports = { PHYS, ARCADE, LAYOUT, createSim, createAutopilot, DEMO_PLAN, DEMO_CORNERS, FREE_RIDE_CORNERS, FREE_RIDE_GAINS, CORNER_DEFAULT, DEMO_SETTINGS, buildPath, pathAt, profileAt, halfWAt, surfaceAt, LAUNCH_TYPES, bodyInertia, legForceMax, kneeGeom };

@@ -23,7 +23,7 @@ test('both built artifacts contain current source and replay its behavior', () =
     const fixed = fs.readFileSync(path.join(__dirname, '../src/fixed_cameras.js'), 'utf8').replace(/\r\n/g, '\n');
     assert.ok(html.includes(fixed) && !html.includes('/*__FIXED_CAMERAS__*/'), `${name} has stale fixed cameras`);
     assert.ok(!html.includes('/*__START_AREA__*/'), `${name} has an unresolved model placeholder`);
-    for (const file of ['operator.js', 'operator.css']) {
+    for (const file of ['operator.js', 'operator.css', 'arcade.js', 'arcade.css']) {
       const operator = fs.readFileSync(path.join(__dirname, '../src', file), 'utf8').replace(/\r\n/g, '\n');
       assert.ok(html.includes(operator), `${name} has stale operator UI: run python build.py`);
     }

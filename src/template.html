@@ -166,6 +166,7 @@
   .view.demo .hud, .view.demo .trickpad, .view.demo .edgepad { display: none; }
   @media (prefers-reduced-motion: reduce) { .demobar .rec { animation: none; } }
 /*__OPERATOR_CSS__*/
+/*__ARCADE_CSS__*/
 </style>
 
 <section class="cover" id="cover" aria-label="Start screen">
@@ -210,6 +211,7 @@
     <div class="cv-tag">ride Copenhagen Cable Park straight from your couch</div>
     <div class="cv-foot"><span>3D</span><i>●</i><span>in your browser</span><i>●</i><span>no wetsuit needed</span></div>
     <button class="cv-start" id="btnStart" type="button">START<span aria-hidden="true">▶</span></button>
+    <button class="cv-real" id="btnReal" type="button">REALISTIC<small>the full simulator</small></button>
     <button class="cv-fly" id="btnFlyby" type="button" aria-label="Drone flyby: watch a demo rider run the park">
       <svg viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="#111" stroke-width="4" stroke-linecap="round">
         <line x1="14" y1="16" x2="50" y2="48"/><line x1="50" y1="16" x2="14" y2="48"/>
@@ -220,6 +222,11 @@
       </svg>
       <span>DRONE FLYBY<small>watch the demo rider</small></span>
     </button>
+  </div>
+  <div class="cv-m">
+    <button class="go" id="btnStartM" type="button">START ▶</button>
+    <button id="btnRealM" type="button">Realistic simulator</button>
+    <button id="btnFlybyM" type="button">Drone flyby</button>
   </div>
 </section>
 
@@ -290,6 +297,34 @@
     <div class="scalebar" id="scalebar" hidden><i id="scaleI" style="width:100px"></i><span id="scaleT">50 m</span></div>
 
     <div class="democap" id="demoCap" aria-live="polite"></div>
+
+    <div class="arc" id="arcade" hidden>
+      <div class="arc-top">
+        <div class="arc-points"><div class="arc-score" id="arcScore">0</div><div class="arc-combo" id="arcCombo" hidden></div></div>
+        <div class="arc-lap" id="arcLap" role="img" aria-label="Progress round the lap"></div>
+        <button class="arc-pause" id="arcPause" type="button" aria-label="Pause">❚❚</button>
+      </div>
+      <div class="arc-speed" id="arcSpeed">
+        <div class="row1"><span class="v"><span id="arcSpeedV">0</span><small>km/h</small></span><span class="arc-next" id="arcNext"></span></div>
+        <div class="arc-bar"><div class="arc-fill" id="arcFill"></div><i class="arc-mark" id="arcNeedMark" hidden></i></div>
+        <div class="arc-need" id="arcNeed"></div>
+      </div>
+      <div class="arc-msg" id="arcMsg" aria-live="polite"></div>
+      <div class="arc-bal" id="arcBal" hidden>
+        <svg viewBox="0 0 190 104" aria-hidden="true"><path class="track" d="M 20.7 60.5 A 84 84 0 0 1 169.3 60.5"/><path class="edge" d="M 20.7 60.5 A 84 84 0 0 1 39 37.6"/><path class="edge" d="M 151 37.6 A 84 84 0 0 1 169.3 60.5"/><line class="mid" x1="95" y1="9" x2="95" y2="25"/>
+          <g class="arc-needle" id="arcNeedle"><path d="M 88 62 L 95 22 L 102 62 Z"/></g></svg>
+        <div class="arc-pull" id="arcPull"></div>
+      </div>
+      <div class="arc-tip" id="arcTip" hidden><span class="keys">← → cut across the water. Hold Space, let go to jump.</span><span class="touch">◀ ▶ cut across the water. Hold JUMP, let go to jump.</span><br>A hard cut builds the speed you need for the rails.</div>
+      <div class="arc-pads">
+        <div><button type="button" data-act="left" aria-label="Left">◀</button><button type="button" data-act="right" aria-label="Right">▶</button></div>
+        <div><button class="trick" type="button" data-act="trick:-1" aria-label="Trick: grab in the air, boardslide on a rail">TRICK</button><button class="jump" type="button" data-act="jump" aria-label="Jump: hold and release">JUMP</button></div>
+      </div>
+      <div class="arc-card" id="arcCard" role="dialog" aria-modal="true" aria-labelledby="arcCardTitle" hidden>
+        <div class="box"><h2 id="arcCardTitle"></h2><div id="arcCardBody"></div>
+          <div class="btns"><button class="go" id="arcResume" type="button">Resume</button><button class="go" id="arcAgain" type="button">New run</button><button id="arcToMenu" type="button">Menu</button></div></div>
+      </div>
+    </div>
 
     <div class="fallbox" id="fallBox" hidden>
       <div class="card" role="alertdialog" aria-modal="false" aria-labelledby="fallTitle" aria-describedby="fallWhy">
@@ -503,8 +538,12 @@
 /*__OPERATOR__*/
 </script>
 <script>
+/*__ARCADE__*/
+</script>
+<script>
 (() => {
   'use strict';
+  THREE.ColorManagement.legacyMode = false;   // hex colours are sRGB; all lighting is computed in linear light (r147 name of this switch)
   const $ = id => document.getElementById(id);
   const DEG = Math.PI / 180;
   const sim = createSim();
@@ -517,13 +556,16 @@
   /* ---------- Three.js scene ---------- */
   const view = $('view');
   // Graphics levels: 2 high, 1 medium (phone default), 0 low. pr = max pixel ratio, refl = reflection-pass resolution scale.
-  const GFX = [{ name: 'Low', pr: 1, refl: 0, shadow: false }, { name: 'Medium', pr: 1.5, refl: 0.35, shadow: true }, { name: 'High', pr: 2, refl: 0.5, shadow: true }];
+  // box = half width of the shadow area round the rider (m), map = shadow map size, spray = share of the spray particles
+  const GFX = [{ name: 'Low', pr: 1, refl: 0, shadow: false, box: 14, map: 1024, spray: 0.35 }, { name: 'Medium', pr: 1.5, refl: 0.35, shadow: true, box: 16, map: 1024, spray: 0.6 },
+    { name: 'High', pr: 2, refl: 0.5, shadow: true, box: 32, map: 2048, spray: 1 }];
   const isMobile = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
   let gfxAuto = true, gfx = isMobile ? 1 : 2;
   try { const g = localStorage.getItem('ccpGfx'); if (g === '0' || g === '1' || g === '2') { gfx = +g; gfxAuto = false; } } catch (e) {}
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, GFX[gfx].pr));
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.shadowMap.autoUpdate = false;
+  renderer.outputEncoding = THREE.sRGBEncoding; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.86;
   view.prepend(renderer.domElement);
   const scene = new THREE.Scene();
   // Sun: Copenhagen late afternoon, from the south-west (az 235°), 26° above the horizon
@@ -531,10 +573,14 @@
   const sunDir = new THREE.Vector3(Math.sin(SUN_AZ) * Math.cos(SUN_EL), Math.sin(SUN_EL), -Math.cos(SUN_AZ) * Math.cos(SUN_EL));
   scene.background = new THREE.Color(0xc4d7e3);
   scene.fog = new THREE.Fog(0xc4d7e3, 450, 2200);
-  scene.add(new THREE.HemisphereLight(0xd3e6f6, 0x4d5842, 0.72));
-  const sun = new THREE.DirectionalLight(0xfff0da, 0.95); sun.position.copy(sunDir).multiplyScalar(200); scene.add(sun, sun.target);
-  sun.castShadow = GFX[gfx].shadow; sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
-  { const c = sun.shadow.camera; c.left = c.bottom = -12; c.right = c.top = 12; c.near = 100; c.far = 300; }   // tight box that follows the rider
+  scene.add(new THREE.HemisphereLight(0xcfe2f4, 0x56604a, 0.18));   // most of the sky light comes from the environment map below
+  const sun = new THREE.DirectionalLight(0xffe3bd, 3.1); sun.position.copy(sunDir).multiplyScalar(200); scene.add(sun, sun.target);
+  sun.castShadow = GFX[gfx].shadow; sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
+  function shadowBox() {   // a box that follows the rider; its size and resolution follow the quality level
+    const c = sun.shadow.camera, b = GFX[gfx].box; c.left = c.bottom = -b; c.right = c.top = b; c.near = 100; c.far = 300; c.updateProjectionMatrix();
+    sun.shadow.mapSize.set(GFX[gfx].map, GFX[gfx].map); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+  }
+  shadowBox();
   // Sky: gradient + sun halo + drifting clouds, drawn at the far plane (one draw, only where nothing else covers it).
   // The same GLSL function gives the water its sky reflection when the reflection pass is off.
   const SKY_GLSL = `
@@ -556,15 +602,25 @@
       }
       return c;
     }`;
-  const skyU = { uSunDir: { value: sunDir }, uZenith: { value: new THREE.Color(0x3f7fc2) }, uHorizon: { value: new THREE.Color(0xc4d7e3) },
+  const skyU = { uSunDir: { value: sunDir }, uZenith: { value: new THREE.Color(0x2f74c0) }, uHorizon: { value: new THREE.Color(0xc4d7e3) },
     uSunCol: { value: new THREE.Color(0xfff1d8) }, uTime: { value: 0 } };
   const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.ShaderMaterial({
     uniforms: skyU, side: THREE.BackSide, depthWrite: false,
     vertexShader: 'varying vec3 vDir; void main() { vDir = position; vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0); gl_Position = p.xyww; }',
     fragmentShader: SKY_GLSL + `varying vec3 vDir;
       void main() { vec3 d = normalize(vDir); float mu = dot(d, uSunDir);
-        gl_FragColor = vec4(skyCol(d, 1.0) + uSunCol * smoothstep(0.99955, 0.9998, mu) * 3.0, 1.0); }` }));
+        gl_FragColor = vec4(skyCol(d, 1.0) + uSunCol * smoothstep(0.99955, 0.9998, mu) * 8.0, 1.0);
+        #include <tonemapping_fragment>
+        #include <encodings_fragment>
+      }` }));
   skyMesh.frustumCulled = false; skyMesh.renderOrder = 1000; scene.add(skyMesh);   // after the opaque scene: early-z skips covered pixels
+  // Sky light and reflections on every material: the same sky, prefiltered once into an environment map (water below the horizon)
+  { const env = new THREE.Scene(), dome = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.ShaderMaterial({ uniforms: skyU, side: THREE.BackSide, depthWrite: false,
+      vertexShader: 'varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: SKY_GLSL + `varying vec3 vDir; void main() { vec3 d = normalize(vDir);
+        gl_FragColor = vec4(d.y > 0.0 ? skyCol(d, 1.0) : mix(uHorizon * 0.45, vec3(0.03, 0.06, 0.065), smoothstep(0.0, 0.3, -d.y)), 1.0); }` }));
+    env.add(dome); const pm = new THREE.PMREMGenerator(renderer), tm = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping;
+    scene.environment = pm.fromScene(env, 0, 0.1, 100).texture; renderer.toneMapping = tm; pm.dispose(); dome.geometry.dispose(); dome.material.dispose(); }
   // Small-scale ripple normals (tileable sum of sines), sampled at three scales in the water shader
   const rippleTex = (() => { const N = 128, d = new Uint8Array(N * N * 4), K = []; let sd = 11; const rn = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
     for (let i = 0; i < 22; i++) { const kx = Math.round((rn() - 0.5) * 16), ky = Math.round((rn() - 0.5) * 16); if (!kx && !ky) continue; K.push([kx, ky, rn() * 6.283, 1 / Math.hypot(kx, ky)]); }
@@ -575,9 +631,10 @@
     const t = new THREE.DataTexture(d, N, N); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter;
     t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t; })();
   // Water: Fresnel mix of the body colour and a planar reflection (or the analytic sky), ripples, sun glitter, foam, rider shadow.
-  const reflRT = new THREE.WebGLRenderTarget(16, 16), reflCam = new THREE.PerspectiveCamera(), reflMat = new THREE.Matrix4();
+  const reflRT = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType }),   // linear light, so it needs more than 8 bits
+    reflCam = new THREE.PerspectiveCamera(), reflMat = new THREE.Matrix4();
   const waterU = Object.assign({}, skyU, { tRefl: { value: reflRT.texture }, uTexMat: { value: reflMat }, uReflOn: { value: 0 }, tRipple: { value: rippleTex },
-    uRipple: { value: 0.15 }, uDeep: { value: new THREE.Color(0x245262) }, uScatter: { value: new THREE.Color(0x3f8a86) }, uFoamCol: { value: new THREE.Color(0xeef4f5) },
+    uRipple: { value: 0.15 }, uDeep: { value: new THREE.Color(0x2c5250) }, uScatter: { value: new THREE.Color(0x5c9a80) }, uFoamCol: { value: new THREE.Color(0xeef4f5) },
     uShadow: { value: new THREE.Vector4(0, 0, 1, 0) }, uShadowAx: { value: new THREE.Vector2(1, 0) } });
   const waterMaterial = foam => new THREE.ShaderMaterial({ fog: true, vertexColors: foam,
     uniforms: Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog), waterU),
@@ -603,7 +660,9 @@
         vec3 n1 = texture2D(tRipple, p * 0.09 + t * vec2(0.021, 0.013)).xyz * 2.0 - 1.0;
         vec3 n2 = texture2D(tRipple, p * 0.031 + t * vec2(-0.008, 0.016)).xyz * 2.0 - 1.0;
         vec3 n3 = texture2D(tRipple, p * 0.33 + t * vec2(-0.05, 0.03)).xyz * 2.0 - 1.0;
-        vec2 rip = (n1.xy + n2.xy * 0.9 + n3.xy * 0.45) * uRipple / (1.0 + dist * 0.01);
+        vec3 n4 = texture2D(tRipple, p * 1.1 + t * vec2(0.09, -0.07)).xyz * 2.0 - 1.0;                                    // fine ripples near the camera
+        vec3 n5 = texture2D(tRipple, vec2(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6) * 0.17 + t * vec2(0.03, 0.05)).xyz * 2.0 - 1.0;   // turned, so the tiling does not show
+        vec2 rip = (n1.xy * 0.7 + n2.xy * 0.6 + n3.xy * 0.7 + n5.xy * 0.6 + n4.xy * 0.8 / (1.0 + dist * 0.06)) * uRipple / (1.0 + dist * 0.008);
         vec3 N = normalize(vN + vec3(rip.x, 0.0, rip.y));
         float NV = max(dot(N, V), 0.0), F = 0.02 + 0.98 * pow(1.0 - NV, 5.0);
         vec3 R = reflect(-V, N); R.y = abs(R.y);
@@ -622,6 +681,8 @@
         col = mix(col, uFoamCol * (0.75 + 0.3 * sunN) * mix(1.0, shade, 0.6), fo);
         gl_FragColor = vec4(col, 1.0);
         #include <fog_fragment>
+        #include <tonemapping_fragment>
+        #include <encodings_fragment>
       }` });
 
   // Verdens-koordinater: sim (x øst, y nord, z op) -> three (X=x, Y=z, Z=-y)
@@ -665,12 +726,12 @@
     wGeo.attributes.position.needsUpdate = true; wGeo.attributes.color.needsUpdate = true; wGeo.computeVertexNormals();
   }
   // vandflade-grid (10 m) for fornemmelse af fart
-  const grid = new THREE.GridHelper(600, 60, 0x44707f, 0x3a6474); grid.position.set(80, 0.02, 0);
+  const grid = new THREE.GridHelper(600, 60, 0x44707f, 0x3a6474); grid.position.set(80, 0.02, 0); grid.visible = false;   // only in the top-down view
   grid.material.transparent = true; grid.material.opacity = 0.12; scene.add(grid);
 
 
   // Jetty
-  const jettyMat = new THREE.MeshLambertMaterial({ color: 0xb59c78 });
+  const jettyMat = new THREE.MeshStandardMaterial({ color: 0xb59c78, roughness: 0.9 });
   function plank(a, b, w = 2.4) {
     const A = V3(a[0], a[1], 0.6), B = V3(b[0], b[1], 0.6), len = A.distanceTo(B);
     const m = new THREE.Mesh(new THREE.BoxGeometry(len, 0.3, w), jettyMat);
@@ -680,13 +741,13 @@
   // The start-area model owns the access network and the first span to TB.
   const J = LAYOUT.jetty; for (let i = 2; i < J.length - 1; i++) plank(J[i], J[i + 1]);
   const startArea = createStartArea(THREE, PHYS, LAYOUT); scene.add(startArea);
-  const buoyMat = new THREE.MeshLambertMaterial({ color: 0xf07a28 });
+  const buoyMat = new THREE.MeshStandardMaterial({ color: 0xf07a28 });
   for (const [x, y] of LAYOUT.buoys) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.35, 12, 8), buoyMat); b.position.copy(V3(x, y, 0.15)); scene.add(b); }
 
   // Master: skrå A-ramme på kysten/jettyen, hjul hængende ud over vandet
-  const mastMat = new THREE.MeshLambertMaterial({ color: 0x9aa4a8 });
-  const motorMat = new THREE.MeshLambertMaterial({ color: 0xe9b949 });
-  const wheelMat = new THREE.MeshLambertMaterial({ color: 0x2b3338 });
+  const mastMat = new THREE.MeshStandardMaterial({ color: 0x9aa4a8, roughness: 0.45, metalness: 0.6 });
+  const motorMat = new THREE.MeshStandardMaterial({ color: 0xe9b949 });
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x2b3338 });
   const guyMat = new THREE.LineBasicMaterial({ color: 0x55616a });
   function strut(A, B, r, mat) {
     const len = A.distanceTo(B), m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 6), mat);
@@ -730,7 +791,7 @@
     const c = document.createElement('canvas'); c.width = 64; c.height = 64;
     const g = c.getContext('2d'); g.fillStyle = '#162631'; g.beginPath(); g.arc(32, 32, 28, 0, 7); g.fill();
     g.fillStyle = '#e9b949'; g.font = `600 ${text.length > 1 ? 26 : 34}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 32, 34);
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }));
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: Object.assign(new THREE.CanvasTexture(c), { encoding: THREE.sRGBEncoding }), depthTest: false, toneMapped: false }));
     s.scale.set(5, 5, 1); return s;
   }
 
@@ -812,6 +873,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     vec2 hp = vAlgP.xz; float y = vAlgP.y;
     float n1 = aNoise(hp * 1.3) * 0.55 + aNoise(hp * 4.1 + 7.0) * 0.3 + aNoise(hp * 13.0 + 3.0) * 0.15;
     float drip = aNoise(hp * 37.0);
+    diffuseColor.rgb *= 0.84 + 0.10 * aNoise(hp * 0.7 + 11.0) + 0.08 * aNoise(vec2(dot(hp, vec2(0.46, 0.89)) * 0.6, dot(hp, vec2(0.89, -0.46)) * 26.0));   // sun-bleached panels and scuffs from boards
     float flatF = smoothstep(0.45, 0.85, abs(vAlgN.y));
     float top = mix(0.05 + 0.40 * n1 * n1 + 0.16 * smoothstep(0.72, 0.95, drip), 0.03, flatF);
     float a = 1.0 - smoothstep(top - 0.025, top + 0.01, y);
@@ -820,7 +882,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     float mm = aNoise(vec2(dot(hp, vec2(0.8, 0.6)) + dot(hp, vec2(-0.6, 0.8)) * 0.5, y * 3.0) * 9.0);
     vec3 algC = mix(vec3(0.16, 0.24, 0.08), vec3(0.38, 0.42, 0.14), mm);
     algC = mix(algC, vec3(0.10, 0.15, 0.05), 1.0 - smoothstep(-0.05, 0.06, y));
-    diffuseColor.rgb = mix(diffuseColor.rgb, algC, clamp(a, 0.0, 1.0) * algaeK * (0.65 + 0.35 * mm));
+    diffuseColor.rgb = mix(diffuseColor.rgb, pow(algC, vec3(2.2)), clamp(a, 0.0, 1.0) * algaeK * (0.65 + 0.35 * mm));
   }`);
     };
   }
@@ -841,7 +903,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     g.globalCompositeOperation = 'destination-out';   // light wear
     let sd = 7; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
     for (let k = 0; k < c.width * c.height / 900; k++) { g.fillStyle = `rgba(0,0,0,${0.1 + 0.3 * rnd()})`; g.fillRect(rnd() * c.width, rnd() * c.height, 1 + 3 * rnd(), 1 + 3 * rnd()); }
-    const tex = new THREE.CanvasTexture(c); tex.anisotropy = 4;
+    const tex = new THREE.CanvasTexture(c); tex.anisotropy = 4; tex.encoding = THREE.sRGBEncoding;
     return { tex, aspect: c.width / c.height };
   }
   const RED = '#c8161f', INK = '#1d2326', PAPER = '#f4f6f4';
@@ -891,7 +953,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
       if (!best) continue;
       const W = best.W, H = W / aspect, yc = best.yc, a = best.a; x0 = best.xc;
       if (H < MIN_H) continue;
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshLambertMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
       if (d.side) {
         const w = halfWAt(o, x0) + 0.006;
         mesh.position.set(x0, yc, d.side * w); mesh.rotation.set(0, d.side > 0 ? 0 : Math.PI, d.side > 0 ? a : -a);
@@ -905,13 +967,13 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   for (const o of sim.obs) {
     let obj, rings = null;
     if (o.pipe) {   // round bar on posts (drawn only; the contact uses the profile like any rail)
-      obj = new THREE.Group(); const r = Math.max(0.04, o.W / 2), m_ = new THREE.MeshLambertMaterial({ color: o.color ?? 0x24292d }), base = o.pipeBase ?? 0;
+      obj = new THREE.Group(); const r = Math.max(0.04, o.W / 2), m_ = new THREE.MeshStandardMaterial({ color: o.color ?? 0x24292d }), base = o.pipeBase ?? 0;
       const bar = new THREE.Mesh(new THREE.CylinderGeometry(r, r, o.L, 12), m_); bar.rotation.z = Math.PI / 2; bar.position.set(0, o.H - r, 0); obj.add(bar);
       const np = Math.max(2, Math.round(o.L / 1.8) + 1);
       for (let k = 0; k < np; k++) { const post = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.7, r * 0.7, o.H - r - base, 8), m_);
         post.position.set(-o.L / 2 + 0.2 + k * (o.L - 0.4) / (np - 1), base + (o.H - r - base) / 2, 0); obj.add(post); }
     } else {
-      const geo = obstacleGeometry(o), mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+      const geo = obstacleGeometry(o), mat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.42, metalness: 0 });
       const bc = new THREE.Color(o.color ?? WHITE); addAlgae(mat, bc.r + bc.g + bc.b > 1.5 ? 0.95 : 0.6);
       obj = new THREE.Mesh(geo, mat); rings = geo.userData.rings;
     }
@@ -922,13 +984,13 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
       const ctx = c.getContext('2d'); ctx.textBaseline = 'middle';
       ctx.fillStyle = '#b8172b'; ctx.font = '900 134px Arial'; ctx.fillText('FEAR NOTHING', 0, 85, 1360);
       ctx.fillStyle = '#20282b'; ctx.font = 'italic 900 104px Arial'; ctx.fillText('AIRTOX', 1410, 87, 630);
-      const material = new THREE.MeshLambertMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false });
+      const material = new THREE.MeshStandardMaterial({ map: Object.assign(new THREE.CanvasTexture(c), { encoding: THREE.sRGBEncoding }), transparent: true, depthWrite: false });
       for (const side of [-1, 1]) {
         const label = new THREE.Mesh(new THREE.PlaneGeometry(11.8, 0.68), material);
         label.position.set(2.1, 0.54, side * (o.W / 2 + 0.003)); if (side < 0) label.rotation.y = Math.PI; obj.add(label);
         for (const u of [-6, -1.4, 3.4, 8]) {
           const h = shapedTopAt(o, u, profileAt(o.prof, u)[0], o.W / 2)[0];
-          const seam = new THREE.Mesh(new THREE.BoxGeometry(0.012, Math.max(0.02, h), 0.006), new THREE.MeshLambertMaterial({ color: 0xbcc2bf }));
+          const seam = new THREE.Mesh(new THREE.BoxGeometry(0.012, Math.max(0.02, h), 0.006), new THREE.MeshStandardMaterial({ color: 0xbcc2bf }));
           seam.position.set(u, h / 2, side * (o.W / 2 + 0.004)); obj.add(seam);
         }
       }
@@ -969,7 +1031,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   // Vest: the user's Follow impact vest (sticker-collage print). Texture = photo of the vest back (src/vest_texture.jpg,
   // inlined by build.py), wrapped twice around the trunk so front and back each show the print centred.
   const vestTex = new THREE.TextureLoader().load('/*__VEST_TEX__*/');
-  vestTex.wrapS = THREE.RepeatWrapping; vestTex.repeat.set(2, 1); vestTex.offset.set(0.5, 0); vestTex.anisotropy = 4;
+  vestTex.encoding = THREE.sRGBEncoding; vestTex.wrapS = THREE.RepeatWrapping; vestTex.repeat.set(2, 1); vestTex.offset.set(0.5, 0); vestTex.anisotropy = 4;
   const vestM = new THREE.MeshStandardMaterial({ map: vestTex, roughness: 0.8, metalness: 0.0 });
   const vestTrim = M(0x121416);   // black binding, collar and panel seams
   // Board: the user's Good Boards Mentor 143 (black top and base, satin finish) with a white "GOOD" sticker on the front half.
@@ -1034,7 +1096,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     rr(4, 4, 504, 248, 48); g.fillStyle = '#f4f4f1'; g.fill();
     g.fillStyle = '#111214'; g.font = '900 170px "Arial Black", "Helvetica Neue", Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText('GOOD', 256, 136, 460);
-    const tex = new THREE.CanvasTexture(c); tex.anisotropy = 4;
+    const tex = new THREE.CanvasTexture(c); tex.anisotropy = 4; tex.encoding = THREE.sRGBEncoding;
     const cx = 0.5, sw = 0.19, shh = 0.095, nx = 12, nz = 6, pos = [], uv = [], idx = [];
     for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) {
       const x = cx - sw / 2 + sw * i / nx, z = -shh / 2 + shh * j / nz;
@@ -1085,7 +1147,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   // Head (frame: z = face): skull with the user's face (photo, src/face_texture.jpg, inlined by build.py) projected
   // straight onto the front; ears, hair at the nape, helmet. Texture scale 0.594 mm/px: eye line at y = 0, chin at y ≈ −0.095 m.
   const headG = new THREE.Group(); bodyG.add(headG);
-  const faceTex = new THREE.TextureLoader().load('/*__FACE_TEX__*/');
+  const faceTex = new THREE.TextureLoader().load('/*__FACE_TEX__*/'); faceTex.encoding = THREE.sRGBEncoding;
   const faceM = new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.6, metalness: 0.0 });
   { const HS = [0.077, 0.1, 0.09], K = 0.000594, TW = 250, TH = 300, CX = 124, EY = 120;   // texture: size, face centre and eye line (px)
     const g = new THREE.SphereGeometry(1, 40, 30), pos = g.attributes.position, uv = g.attributes.uv;
@@ -1264,9 +1326,9 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     }
   }
   // Sprøjt fra railen: partikler, hvis mængde følger fart, kant og sideslip
-  const SPN = 500, spPos = new Float32Array(SPN * 3), spVel = new Float32Array(SPN * 3), spAge = new Float32Array(SPN).fill(9);
+  const SPN = 2400, spPos = new Float32Array(SPN * 3), spVel = new Float32Array(SPN * 3), spAge = new Float32Array(SPN).fill(9);
   const spGeo = new THREE.BufferGeometry(); spGeo.setAttribute('position', new THREE.BufferAttribute(spPos, 3));
-  const spray = new THREE.Points(spGeo, new THREE.PointsMaterial({ color: 0xf4f8fa, size: 0.12, map: (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'); const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); return new THREE.CanvasTexture(c); })(), transparent: true, opacity: 0.75, depthWrite: false }));
+  const spray = new THREE.Points(spGeo, new THREE.PointsMaterial({ color: 0xf4f8fa, size: 0.055, map: (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'); const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); return new THREE.CanvasTexture(c); })(), transparent: true, opacity: 0.75, depthWrite: false }));
   spray.frustumCulled = false; scene.add(spray);
   let spHead = 0, spLastT = 0;
   function updateSpray(R) {
@@ -1282,7 +1344,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
       const hx = Math.cos(R.psi), hy = Math.sin(R.psi), rx = hy, ry = -hx;
       const side = Math.sign(R.phi || sim.out.beta || 1);              // sprøjt væk fra den rail der er i vandet
       const k = V * (0.4 + 2.5 * Math.abs(Math.sin(R.phi)) + 3 * Math.abs(Math.sin(sim.out.beta || 0)));
-      const n = Math.min(40, Math.round(k * dt * 30));
+      const n = Math.min(150, Math.round(k * dt * 160 * GFX[gfx].spray));
       for (let j = 0; j < n; j++) {
         const i = spHead; spHead = (spHead + 1) % SPN; spAge[i] = Math.random() * 0.3;
         const u = (Math.random() - 0.3) * 1.2;                         // langs railen, mest bagtil
@@ -1295,6 +1357,70 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     }
     spGeo.attributes.position.needsUpdate = true;
   }
+  // Splash on touchdown: a ring of drops thrown out and forward
+  function splash(R, v) {
+    const n = Math.round(Math.min(420, 90 + 70 * v) * GFX[gfx].spray);
+    for (let j = 0; j < n; j++) { const i = spHead; spHead = (spHead + 1) % SPN; spAge[i] = Math.random() * 0.2;
+      const a = Math.random() * 6.283, s = (0.4 + Math.random()) * (0.6 + 0.35 * v);
+      spPos[i * 3] = R.x + Math.cos(a) * 0.35; spPos[i * 3 + 1] = 0.05; spPos[i * 3 + 2] = -R.y + Math.sin(a) * 0.35;
+      spVel[i * 3] = 0.45 * R.vx + Math.cos(a) * s; spVel[i * 3 + 1] = (0.5 + Math.random()) * (0.8 + 0.5 * v); spVel[i * 3 + 2] = -0.45 * R.vy + Math.sin(a) * s; }
+  }
+  // Foam: a white track behind the board that spreads and breaks up, and a thin line where the features meet the water
+  const FOAM_GLSL = `float fh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float fn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(fh(i), fh(i + vec2(1.0, 0.0)), f.x), mix(fh(i + vec2(0.0, 1.0)), fh(i + vec2(1.0, 1.0)), f.x), f.y); }
+    float foamTex(vec2 p) { return fn(p * 3.0) * 0.5 + fn(p * 8.0 + 3.0) * 0.3 + fn(p * 21.0) * 0.2; }`;
+  const foamEnd = `
+        #include <fog_fragment>
+        #include <tonemapping_fragment>
+        #include <encodings_fragment>
+      }`;
+  const FN = 96, fPos = new Float32Array(FN * 6), fA = new Float32Array(FN * 4), foamGeo = new THREE.BufferGeometry(), foamHist = [];
+  { const ix = []; for (let i = 0; i < FN - 1; i++) { const a = i * 2; ix.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } foamGeo.setIndex(ix); }
+  foamGeo.setAttribute('position', new THREE.BufferAttribute(fPos, 3)); foamGeo.setAttribute('fa', new THREE.BufferAttribute(fA, 2));
+  const foamTrack = new THREE.Mesh(foamGeo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true, uniforms: THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+    vertexShader: `#include <fog_pars_vertex>
+      attribute vec2 fa; varying vec2 vF, vP; void main() { vF = fa; vP = position.xz; vec4 mvPosition = viewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `#include <fog_pars_fragment>
+      varying vec2 vF, vP; ${FOAM_GLSL}
+      void main() { float s = abs(vF.x), age = vF.y, w = foamTex(vP);
+        float rail = smoothstep(0.35, 0.85, s) * (1.0 - smoothstep(0.85, 1.0, s)), core = (1.0 - smoothstep(0.0, 0.7, s)) * exp(-age * 1.6);
+        float d = rail * 0.9 * exp(-age * 0.55) + core * 1.1, a = smoothstep(0.62 - 0.45 * d, 0.80 - 0.30 * d, w) * clamp(d * 1.5, 0.0, 1.0);
+        gl_FragColor = vec4(vec3(0.78, 0.84, 0.86), a * 0.92);${foamEnd}` }));
+  foamTrack.frustumCulled = false; foamTrack.renderOrder = 5; scene.add(foamTrack);
+  function updateFoam(R) {
+    const V = Math.hypot(R.vx, R.vy), lastF = foamHist[foamHist.length - 1];
+    if (lastF && sim.t < lastF.t) foamHist.length = 0;
+    if (sim.out.inWater && V > 3) { if (!lastF || sim.t - lastF.t > 0.045) foamHist.push({ x: R.x, y: R.y, nx: -R.vy / V, ny: R.vx / V, t: sim.t, on: 1, thin: lastF && lastF.on ? Math.max(0, lastF.thin - 0.7) : 2.8 }); }
+    else if (!lastF || lastF.on) { for (let i = 1; i <= 4; i++) { const q = foamHist[foamHist.length - i]; if (q && q.on) q.thin = Math.max(q.thin, 3.5 - 0.7 * i); }   // the track fades out at a take-off
+      foamHist.push({ x: R.x, y: R.y, nx: 0, ny: 1, t: sim.t, on: 0, thin: 0 }); }
+    while (foamHist.length > FN) foamHist.shift();
+    const m = foamHist.length;
+    for (let i = 0; i < FN && m; i++) { const q = foamHist[Math.min(i, m - 1)], age = sim.t - q.t, w = 0.22 + 0.5 * Math.min(age, 3) ** 0.8;
+      for (let k = 0; k < 2; k++) { const sg = k ? 1 : -1, b = (i * 2 + k) * 3; fPos[b] = q.x + q.nx * w * sg; fPos[b + 1] = 0.05; fPos[b + 2] = -(q.y + q.ny * w * sg); fA[(i * 2 + k) * 2] = sg; fA[(i * 2 + k) * 2 + 1] = q.on ? age + q.thin : 99; } }
+    foamGeo.attributes.position.needsUpdate = foamGeo.attributes.fa.needsUpdate = true;
+  }
+  const rimMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, fog: true, uniforms: Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog), { uTime: skyU.uTime }),
+    vertexShader: `#include <fog_pars_vertex>
+      attribute vec3 rim; varying vec3 vR; varying vec2 vP; void main() { vR = rim; vec4 wp = modelMatrix * vec4(position, 1.0); vP = wp.xz; vec4 mvPosition = viewMatrix * wp; gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `#include <fog_pars_fragment>
+      varying vec3 vR; varying vec2 vP; uniform float uTime; ${FOAM_GLSL}
+      void main() { float w = foamTex(vP * 0.8 + vec2(0.05 * sin(uTime * 0.7), 0.04 * uTime)), d = 1.0 - vR.x;
+        float a = smoothstep(0.78 - 0.42 * d, 0.92 - 0.30 * d, w) * smoothstep(0.0, 0.25, d); gl_FragColor = vec4(vec3(0.74, 0.80, 0.80), a * 0.75);${foamEnd}` });
+  const rims = new THREE.Group(); scene.add(rims);
+  for (const o of sim.obs) { if (o.baseHeight != null) continue;             // stands on another feature
+    const v = [], r = [], ix = [], B = 0.45, wAt = u => halfWAt(o, u), a = -o.L / 2 + 0.3, b = o.L / 2;
+    const inner = [[a, wAt(a)], [b, wAt(b)], [b, -wAt(b)], [a, -wAt(a)]], outer = [[a - B, wAt(a) + B], [b + B, wAt(b) + B], [b + B, -wAt(b) - B], [a - B, -wAt(a) - B]];
+    for (const [ring, x] of [[inner, 0], [outer, 1]]) for (const [u, w] of ring) { v.push(u, 0.045, -w); r.push(x, 0, 0); }
+    for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; ix.push(i, i + 4, j, j, i + 4, j + 4); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('rim', new THREE.Float32BufferAttribute(r, 3)); g.setIndex(ix);
+    const m = new THREE.Mesh(g, rimMat); m.position.copy(V3(o.x, o.y, 0)); m.rotation.y = o.yaw; m.renderOrder = 4; rims.add(m); }
+  rimMat.side = THREE.DoubleSide;
+  // Arcade: an arrow over the feature ahead
+  const aimArrow = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.0, 4), new THREE.MeshBasicMaterial({ color: 0xc8ff00, toneMapped: false })); aimArrow.rotation.x = Math.PI; aimArrow.visible = false; scene.add(aimArrow);
   // spor på vandet
   const TRAIL = 900, trailPos = new Float32Array(TRAIL * 3), trailGeo = new THREE.BufferGeometry();
   trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3)); trailGeo.setDrawRange(0, 0);
@@ -1307,13 +1433,15 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   }
   const headArrow = flatArrow(0xe23b2e, 9, 1.8), cableArrow = flatArrow(0xd9e2e6, 7, 0.9);
   const riderTag = makeLabel('R'); riderTag.scale.set(3.5, 3.5, 1); scene.add(riderTag);
-  const trailLine = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 })); scene.add(trailLine);
+  const trailLine = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 })); trailLine.visible = false; scene.add(trailLine);   // the riding line, drawn from above only
   let trailN = 0, trailT = 0;
 
   /* ---------- Graphics per frame: planar reflection, shadow box, rider shadow on water, quality ---------- */
-  rider.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  // Everything solid casts and receives shadows; the water, sky, foam and overlays do not
+  { const skip = new Set([flatWater, waterPatch, skyMesh, foamTrack, aimArrow, headArrow, cableArrow, ...rims.children]);
+    scene.traverse(o => { if (o.isMesh && !skip.has(o) && !(o.material && (o.material.isMeshBasicMaterial || o.material.transparent))) { o.castShadow = true; o.receiveShadow = true; } }); }
   const lineObjs = []; scene.traverse(o => { if (o.isLine) lineObjs.push(o); });   // 1-px lines alias badly at reflection resolution
-  const reflHide = () => [flatWater, waterPatch, grid, spray, headArrow, cableArrow, riderTag, ...mastLabels, ...obsTags, ...lineObjs];
+  const reflHide = () => [flatWater, waterPatch, foamTrack, rims, aimArrow, grid, spray, headArrow, cableArrow, riderTag, ...mastLabels, ...obsTags, ...lineObjs];
   const _rp = new THREE.Vector3(), _rt = new THREE.Vector3(), _rn = new THREE.Vector3(0, 1, 0), _rm = new THREE.Matrix4(), _rl = new THREE.Vector3(), _rq = new THREE.Vector4(),
     _rplane = new THREE.Plane(), _rclip = new THREE.Vector4(), _rsh = new THREE.Vector3();
   function sizeRefl() { const s = GFX[gfx].refl, c = renderer.domElement; if (!s) return;
@@ -1331,12 +1459,13 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     _rq.set((Math.sign(_rclip.x) + e[8]) / e[0], (Math.sign(_rclip.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
     _rclip.multiplyScalar(2 / _rclip.dot(_rq)); e[2] = _rclip.x; e[6] = _rclip.y; e[10] = _rclip.z + 1 - 0.003; e[14] = _rclip.w;
     const hid = reflHide().filter(o => o.visible); hid.forEach(o => { o.visible = false; });
-    renderer.setRenderTarget(reflRT); renderer.clear(); renderer.render(scene, reflCam); renderer.setRenderTarget(null);
+    const tm = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping;   // tone-mapped once, in the water shader
+    renderer.setRenderTarget(reflRT); renderer.clear(); renderer.render(scene, reflCam); renderer.setRenderTarget(null); renderer.toneMapping = tm;
     hid.forEach(o => { o.visible = true; }); return true;
   }
   function setGfx(level, user) {
     gfx = Math.max(0, Math.min(2, level)); renderer.setPixelRatio(Math.min(devicePixelRatio, GFX[gfx].pr)); resize();
-    sun.castShadow = GFX[gfx].shadow;
+    sun.castShadow = GFX[gfx].shadow; shadowBox();
     if (user !== undefined) { gfxAuto = user === 'auto'; try { gfxAuto ? localStorage.removeItem('ccpGfx') : localStorage.setItem('ccpGfx', String(gfx)); } catch (e) {} }
     gfxNote();
   }
@@ -1395,7 +1524,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
       const local = (u, v, h) => V3(o.x + o.ax * u - o.ay * v, o.y + o.ay * u + o.ax * v, h);
       persp.position.copy(local(-17, 24, 13)); controls.target.copy(local(-1, 2, 0.5)); controls.update();
     }
-    $('scalebar').hidden = mode !== 'top';
+    $('scalebar').hidden = mode !== 'top'; grid.visible = trailLine.visible = mode === 'top';
     document.querySelector('.scene-header h2').textContent = mode.startsWith('fixed:') ? 'Fixed camera · ' + mode.slice(6) : 'Live camera';
     resize();
   }
@@ -1421,6 +1550,17 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   }
   new ResizeObserver(resize).observe(view);
 
+  /* ---------- Arcade mode (src/arcade.js, sim.setMode('arcade') in physics.js) ---------- */
+  let arc = null, arcSaved = null;
+  function setArcade(on) {
+    if (on === arc.active) return;
+    if (on) { arcSaved = { cableSpeed: sim.cableSpeed, obstaclesOn: sim.obstaclesOn }; sim.cableSpeed = PHYS.CABLE_SPEED_KMH / 3.6; sim.obstaclesOn = true; }
+    else if (arcSaved) { Object.assign(sim, arcSaved); arcSaved = null; }
+    sim.setMode(on ? 'arcade' : 'realistic'); arc.show(on); persp.fov = 50;
+    resetRide(); setCam('follow'); resize();
+  }
+  function openCover() { setPlay(false); if (arc.active) setArcade(false); cover.classList.remove('gone'); cover.removeAttribute('aria-hidden'); fitCover(); $('btnStart').focus({ preventScroll: true }); }
+
   /* ---------- Kontroller ---------- */
   let paused = false, timeScale = 1, keyEdge = 0, keyLeg = 0;
   // Lean builds up while ←/→ (or the Lean buttons) are held: a tap gives a small edge, holding ramps to the maximum.
@@ -1438,17 +1578,19 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   /* ---------- Forside: simuleringen står stille til START ---------- */
   const cover = $('cover'), cvStage = $('cvStage');
   function fitCover() {
-    const W = innerWidth, H = innerHeight, s = Math.min(W / 1600, H / 900), x = (W - 1600 * s) / 2, y = (H - 900 * s) / 2;
+    const W = innerWidth, H = innerHeight, s = Math.min(W / 1600, H / 900), x = (W - 1600 * s) / 2, y = H > W && W <= 820 ? H * 0.2 : (H - 900 * s) / 2;   // upright phone: room for the buttons below
     cvStage.style.transform = `translate(${x}px, ${y}px) scale(${s})`;
     cover.style.setProperty('--cv-water', (y + 745 * s).toFixed(1) + 'px');
   }
   const coverOpen = () => !cover.classList.contains('gone');
-  function startSim() {
+  function startSim(mode = 'realistic') {
     if (!coverOpen()) return;
     cover.classList.add('gone'); cover.setAttribute('aria-hidden', 'true');
+    setArcade(mode === 'arcade');
     setPlay(true); view.focus?.({ preventScroll: true });
   }
-  $('btnStart').onclick = startSim;
+  $('btnStart').onclick = $('btnStartM').onclick = () => startSim('arcade');
+  $('btnReal').onclick = $('btnRealM').onclick = () => startSim('realistic');
   /* ---------- Drone flyby: demo rider (autopilot in physics.js) + a director camera ---------- */
   // The demo rider uses the same inputs as a player (createAutopilot); only the cable speed and the release limit are set
   // to DEMO_SETTINGS while the demo runs and given back afterwards. Airtime runs in slow motion. After a fall the ride
@@ -1457,6 +1599,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   function startDemo() {
     if (coverOpen()) { cover.classList.add('gone'); cover.setAttribute('aria-hidden', 'true'); }
     if (demo) return;
+    setArcade(false);                                // the demo rider is tuned for the realistic model
     demo = { saved: { cableSpeed: sim.cableSpeed, releaseN: sim.releaseN }, ap: createAutopilot(sim), slow: 1, fallT: 0,
       trick: null, rail: null, capT: 0 };
     sim.cableSpeed = DEMO_SETTINGS.cableKmh / 3.6; sim.releaseN = DEMO_SETTINGS.releaseN;
@@ -1472,7 +1615,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     if (camMode === 'drone') setCam('follow');
     view.focus?.({ preventScroll: true });
   }
-  $('btnFlyby').onclick = startDemo;
+  $('btnFlyby').onclick = $('btnFlybyM').onclick = startDemo;
   $('btnDemoExit').onclick = stopDemo;
   function caption(title, sub) {
     const el = $('demoCap'); el.textContent = title;
@@ -1508,6 +1651,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   }
   addEventListener('resize', fitCover); fitCover();
   setPlay(false);   // Enter/Space eller klik på START starter
+  arc = CCP_ARCADE.setupUI({ view, sim, onRestart: resetRide, onPause: p => setPlay(!p), onMenu: openCover });
   $('btnStep').onclick = () => { setPlay(false); stepN(1); };
   $('btnStep24').onclick = () => { setPlay(false); stepN(24); };
   $('selSlow').onchange = e => { if (fixedCameras?.active) void fixedCameras.stop('time scale changed'); timeScale = +e.target.value; };
@@ -1515,7 +1659,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     void fixedCameras?.stop('reset');
     sim.reset();
     speedGauge.reset(sim.out.V * 3.6); tensionGauge.reset(sim.line.F / 1000);
-    keyEdge = keyLeg = 0; leanHold = 0; leanDir = 0; fallAt = 0; $('fallBox').hidden = true;
+    keyEdge = keyLeg = 0; leanHold = 0; leanDir = 0; fallAt = 0; $('fallBox').hidden = true; foamHist.length = 0;
     if (demo) { demo.ap.reset(); demo.fallT = 0; demo.trick = sim.out.lastTrick; demo.rail = sim.out.lastRail; }
     for (const id of ['edgeL', 'edgeR', 'legDn', 'legUp', 'trSpinL', 'trSpinR', 'trNose', 'trTail']) setHeld(id, false);
     clearHistory(); trailN = 0; trailT = -1; trailGeo.setDrawRange(0, 0);
@@ -1529,7 +1673,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   $('btnRestart').onclick = () => { resetRide(); view.focus?.({ preventScroll: true }); };
   function updateFallBox() {
     const box = $('fallBox');
-    if (demo) { if (!box.hidden) box.hidden = true; return; }   // the demo restarts by itself
+    if (demo || arc.active) { if (!box.hidden) box.hidden = true; return; }   // the demo and the arcade mode restart by themselves
     if (!sim.out.fall) { fallAt = 0; if (!box.hidden) box.hidden = true; return; }
     if (!fallAt) fallAt = performance.now();
     if (box.hidden && performance.now() - fallAt > 700) {
@@ -1552,7 +1696,9 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   $('selWin').onchange = e => { WINDOW = +e.target.value; };
   $('rngFoot').oninput = e => { sim.footShift = +e.target.value / 100; $('outFoot').textContent = (+e.target.value > 0 ? '+' : '') + e.target.value + ' cm'; };
   addEventListener('keydown', e => {
-    if (coverOpen()) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); startSim(); } else if (e.key === 'd' || e.key === 'D') { e.preventDefault(); startDemo(); } return; }
+    if (coverOpen()) { if (e.target.closest && e.target.closest('.cover button') && (e.key === 'Enter' || e.key === ' ')) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); startSim('arcade'); } else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); startSim('realistic'); } else if (e.key === 'd' || e.key === 'D') { e.preventDefault(); startDemo(); } return; }
+    if (arc.active) { if (!(e.ctrlKey || e.metaKey || e.altKey) && !(e.target.closest('button') && (e.key === ' ' || e.key === 'Enter') && arc.paused())) arc.key(e, true); return; }
     if (demo && e.key === 'Escape') { e.preventDefault(); stopDemo(); return; }
     // Any riding key in the demo hands the rider over to the player, mid-ride
     if (demo && !(e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'a', 'd', 'w', 's', 'q', 'r', 'W', 'S', 'Q', 'R'].includes(e.key)) stopDemo();
@@ -1570,7 +1716,8 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     else if (e.key === ' ') { setPlay(paused); e.preventDefault(); }
     else if (e.key === '.') { setPlay(false); stepN(1); }
   });
-  addEventListener('keyup', e => { if (['ArrowLeft', 'ArrowRight', 'a', 'd'].includes(e.key)) keyEdge = 0; if (['ArrowUp', 'ArrowDown'].includes(e.key)) keyLeg = 0;
+  addEventListener('keyup', e => { if (arc.active) { arc.key(e, false); return; }
+    if (['ArrowLeft', 'ArrowRight', 'a', 'd'].includes(e.key)) keyEdge = 0; if (['ArrowUp', 'ArrowDown'].includes(e.key)) keyLeg = 0;
     const k = e.key.toLowerCase();
     if (k === 'w' && sim.grabIn === 1) { sim.grabIn = 0; setHeld('trNose', false); } if (k === 's' && sim.grabIn === -1) { sim.grabIn = 0; setHeld('trTail', false); }
     if (k === 'q' && sim.spinIn === 1) { sim.spinIn = 0; setHeld('trSpinL', false); } if (k === 'r' && sim.spinIn === -1) { sim.spinIn = 0; setHeld('trSpinR', false); } });
@@ -1697,11 +1844,15 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
   function stepN(n) {
     for (let i = 0; i < n; i++) {
       if (demo) demo.ap.update();   // the demo rider sets lean, legs, spin and grab himself
+      else if (arc.active) arc.applyInput();
       else {
         sim.leanCmdIn = leanRamp(PHYS.DT) * DEG;
         sim.legCmdIn = keyLeg > 0 ? PHYS.LEG_MAX : keyLeg < 0 ? PHYS.LEG_MIN : sim.legBase;
       }
+      const vz = sim.rider.vz, wet = sim.out.inWater;
       sim.step(); sample(); observeGauges();
+      if (!wet && sim.out.inWater && vz < -1.2) splash(sim.rider, -vz);
+      if (arc.active) arc.game.tick(PHYS.DT);
       fixedCameras?.step();
     }
   }
@@ -1786,7 +1937,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     lineDirLocal.copy(bodyG.worldToLocal(tmpA.clone())).sub(bodyG.worldToLocal(V3(sim.line.hp[0], sim.line.hp[1], sim.line.hp[2])));
     poseRider(R.leg, sim.line.F, sim.line.attached, R.phi, R.theta || 0, R.hOff || 0, R.arm || 0, sim.out.inWater || sim.out.air ? (sim.out.pitch || 0) : 0, sim.switchStance, sim.grab);
     rider.updateMatrixWorld(true); updateBootCuffs();
-    updateSpray(R);
+    updateSpray(R); updateFoam(R);
     if (sim.line.attached) tmpB.copy(bodyG.localToWorld(handleLocal.clone()));
     else tmpB.copy(V3(C.x - C.tx * 17, C.y - C.ty * 17, 0.3));   // sluppet håndtag slæbes efter carrier
     const dist = tmpA.distanceTo(tmpB), sag = sim.line.slack && sim.line.attached ? Math.sqrt(Math.max(0, PHYS.LINE_LENGTH ** 2 - dist ** 2)) * 0.5 : 0;
@@ -1809,10 +1960,15 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     else if (camMode === 'follow') {
       const hxv = Math.cos(R.psi), hyv = Math.sin(R.psi);
       // lige bagfra langs kørselsretningen (hastighedsvektoren, glattet), let hævet
-      const vv = Math.hypot(R.vx, R.vy); if (vv > 1) { camDir.x += (R.vx / vv - camDir.x) * 0.08; camDir.y += (R.vy / vv - camDir.y) * 0.08; }
+      const kd = 1 - Math.exp(-5.0 * gaugeDt), kp = 1 - Math.exp(-13.4 * gaugeDt);   // = 0.08 and 0.2 per frame at 60 Hz
+      const vv = Math.hypot(R.vx, R.vy); if (vv > 1) { camDir.x += (R.vx / vv - camDir.x) * kd; camDir.y += (R.vy / vv - camDir.y) * kd; }
       const cl = Math.hypot(camDir.x, camDir.y) || 1, cx = camDir.x / cl, cy = camDir.y / cl;
-      camOff.copy(V3(R.x - cx * 6.5, R.y - cy * 6.5, Math.max(R.z, 0) + 2.1));
-      persp.position.lerp(camOff, 0.2); persp.lookAt(V3(R.x + cx * 3, R.y + cy * 3, Math.max(R.z, 0) + 1.0));
+      const A = arc.active, tall = persp.aspect < 0.8, back = A ? (tall ? 7.4 : 6.2) : 6.5;
+      camOff.copy(V3(R.x - cx * back, R.y - cy * back, Math.max(R.z, 0) * (A ? 0.75 : 1) + (A ? 2.4 : 2.1)));
+      persp.position.lerp(camOff, kp); persp.lookAt(V3(R.x + cx * 3, R.y + cy * 3, Math.max(R.z, 0) * (A ? 0.8 : 1) + (A && tall ? 0.6 : 1.0)));
+      if (A) {   // the view widens with speed
+        const f = (tall ? 66 : 54) + 14 * Math.max(0, Math.min(1, (vv * 3.6 - 24) / 26)); if (Math.abs(f - persp.fov) > 0.05) { persp.fov += (f - persp.fov) * (1 - Math.exp(-3 * gaugeDt)); persp.updateProjectionMatrix(); }
+      }
     } else if (camMode.startsWith('fixed:')) cam = fixedCameras.cameras.get(camMode.slice(6));
     else if (camMode === 'drone') droneCam(R);
     else cam = ortho;
@@ -1829,6 +1985,14 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     }
     renderer.render(scene, cam);
     if (sensorView) { const size = renderer.getSize(new THREE.Vector2()); renderer.setScissorTest(false); renderer.setViewport(0, 0, size.x, size.y); }
+    if (arc.active) {
+      const n = arc.game.next(); aimArrow.visible = !!n && n.dist > 1;
+      if (aimArrow.visible) { const o = n.ob; aimArrow.position.copy(V3(o.x, o.y, o.H + 2.1 + 0.18 * Math.sin(sim.t * 5))); aimArrow.rotation.y = sim.t * 1.5; aimArrow.material.color.set(n.rail && !n.ok ? 0xff3da8 : 0xc8ff00); }
+      arc.render(() => { tmpA.copy(V3(R.x, R.y, bz + 2.35)).project(cam); const w = view.clientWidth, h = view.clientHeight, x = (tmpA.x * 0.5 + 0.5) * w, y = (0.5 - tmpA.y * 0.5) * h, low = h < 480;   // low = phone on its side: the meter goes beside the rider
+        return { x: Math.max(100, Math.min(w - 100, low ? x + 150 : x)), y: low ? Math.max(190, y + 70) : Math.max(250, y) }; });
+      return;                                          // the simulator's HUD is hidden
+    }
+    aimArrow.visible = false;
     // HUD
     $('hudT').textContent = `t ${sim.t.toFixed(2)} s`;
     $('hudMode').textContent = (paused ? '❚❚ paused' : '▶ ' + String(timeScale) + '×');
@@ -1885,7 +2049,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
     canStart: () => coverOpen() || paused ? 'Run the simulation before starting export' : timeScale !== 1 ? 'Select 1× speed before starting export' : document.hidden ? 'Keep the simulator tab visible during export' : null,
     captureImages: (cameras, profile, takeFrame) => {
       const pixelRatio = renderer.getPixelRatio(), size = renderer.getSize(new THREE.Vector2());
-      const hidden = [grid, riderTag, ...mastLabels, ...obsTags, headArrow, cableArrow, trailLine].filter(o => o && o.visible);
+      const hidden = [grid, aimArrow, riderTag, ...mastLabels, ...obsTags, headArrow, cableArrow, trailLine].filter(o => o && o.visible);
       const waterVisible = waterPatch.visible;
       hidden.forEach(o => { o.visible = false; }); waterPatch.visible = true;
       const images = [];
@@ -1908,7 +2072,7 @@ float aNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
       return images;
     }
   });
-  window.__ccpDebug = { sim, persp, controls, setCam, startArea, surroundings, scene, renderer, operatorPanel, speedGauge, tensionGauge, hist, series, fixedCameras };   // for automated screenshots/tests
+  window.__ccpDebug = { sim, persp, controls, setCam, startArea, surroundings, scene, renderer, operatorPanel, speedGauge, tensionGauge, hist, series, fixedCameras, get arc() { return arc; } };   // for automated screenshots/tests
   setCam(location.hash === '#oe' ? 'oe' : location.hash === '#start-area' ? 'start' : location.hash === '#hang-around' ? 'hang-around' : 'follow');
   if (['#start-area', '#oe', '#hang-around'].includes(location.hash)) { startSim(); setPlay(false); }
   if (location.hash === '#flyby') startDemo();

@@ -44,7 +44,7 @@ function createCopenHill(THREE) {
   geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
   geometry.setAttribute('color',new THREE.Float32BufferAttribute(colours,3));
   geometry.computeVertexNormals();geometry.computeBoundingBox();geometry.computeBoundingSphere();
-  const model=new THREE.Mesh(geometry,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}));
+  const model=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,roughness:.55,metalness:.15}));
   model.name='CopenHill supplied proxy';model.receiveShadow=true;
   const root=new THREE.Group();root.name='CopenHill';root.add(model);
   root.userData={source:'copenhill_visual_proxy.glb',sourceMeshes,dimensionsStatus:'Supplied proxy dimensions; placement remains an estimate'};
