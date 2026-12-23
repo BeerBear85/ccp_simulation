@@ -27,16 +27,21 @@ A layer on top of the same physics (`sim.setMode('arcade')`; constants in the `A
 
 - **Speed decides the rails.** Each rail has a needed entry speed (`railNeed`: the rope's v_req plus part of what friction and the climb cost). Come in slower and the rope pulls the rider towards the cable; on most rails a few km/h too little is enough to slide off (OA is the forgiving one). The speed bar shows the need for the rail ahead. Speed comes from cutting across the water, late and hard.
 - **Balance on rails and boxes**, as in the old Tony Hawk games: the tilt is unstable and grows, ←/→ counter it. Too far = off the rail and the combo is lost, but it is no wipeout.
+- **Holding on**: the grip drains while the rope pulls more than 1.6 kN: about 0.8 s at 2 kN, 0.25 s at 3 kN (the realistic mode lets go at 1.5 kN after 0.03 s). Empty = the handle is gone. A hard pull can also tip him over (more than 75° of lean). The rope turns red and a grip bar shows what is left.
+- **Corners** have a wrong line on both sides. Too far out, still cutting outwards (▶) while the trolley goes round the wheel: the rope pulls too hard. Too far in: the rope goes slack, he loses speed, and it snaps tight; the pull is up to about 90 % of what the realistic water gives, and for 0.7 s he can hold only 70 % as much. About 5-12 m outside the cable at the wheel is smooth: go out a little before it and let go of ▶ a second before the trolley is there. A line of text says what to do 1-3 s ahead.
 - **Steering**: ←/→ give a heading 32° off the cable; let go and he rides straight along the cable again.
 - **Jump**: hold to crouch and charge, let go to pop (≈0.5 m tap, ≈0.9 m full), with a grace period of 0.12-0.15 s around take-off and touchdown. A jump that is up to 0.6 m too low still makes it onto a feature.
 - **Air**: ←/→ or Q/E spin; the board lines up with straight or switch when it is within 50° and no key is held. More than 55° off at touchdown, or a grab still held, is a wipeout; he is back on the cable after 1.5 s.
+- **Grabs**: seven, by where the hand goes. Seen from behind the rider the stick points to the place on the board: forward the nose, back the tail, sideways the edge on that side. Toe edge: indy (rear hand), mute (front hand, forward diagonal). Heel edge: melon (front hand), method (forward diagonal), stalefish (rear hand, back diagonal). He is goofy, so the toe edge is on the left, and on the right when he rides switch. A grab counts after 0.25 s of reaching and 0.12 s on the board; let go before landing. On touch, a spin that was going when the thumb moves to the stick goes on until the stick is let go.
 - **Score**: tricks linked within 0.8 s of landing multiply. Lost on a wipeout or when sliding off. The best score is kept in the browser.
 
 | | Keyboard | Touch | Gamepad |
 |---|---|---|---|
 | Cut / spin / balance | ← → or A D | ◀ ▶ | stick, d-pad |
 | Jump (hold, let go) | Space, ↑ | JUMP | A |
-| Grab; boardslide on a rail | W, S, ↓ | TRICK | X, Y |
+| Nose grab, tail grab | W, S (↓) | stick forward, back | Y, X, right stick |
+| Indy, melon, mute, stalefish, method | Z, X, C, V, B | stick to the sides and diagonals | right stick |
+| Boardslide on a rail | any grab key | stick to the side (any other way: straight again) | Y, X, right stick |
 | Spin | Q, E | ◀ ▶ | LB, RB |
 | Pause / restart | P, Esc / R | ❚❚ | Start |
 
@@ -97,7 +102,7 @@ All constants are in the `PHYS` block at the top of `src/physics.js`, with unit 
 | `dist/` | Built simulator. |
 | `tests/demo_autopilot.test.js` | The drone-flyby demo rider rides three laps without a fall in 0, 4 and 8 m/s wind, lands a tail grab and a 360 and slides OA; round the corners and to OA he stays below 38 km/h, 8 m out at TD, with a peak line force below 1 kN and the line force at TA rising slower than 5 kN/s; free riding with `FREE_RIDE_CORNERS` stays below 38 km/h, 8 m out at TD and below 0.75 kN. |
 | `tests/rider.test.js` | The movement layer: hands on the bar and on the board, handle pass in a spin, balance on a rail, no jumps. Needs a local three.js r147 (`analysis/browser-vendor` or `CCP_BROWSER_VENDOR`), else skipped. |
-| `tests/arcade.test.js` | Arcade rules: too slow = off the rail, balance needed, jump heights, 180/360, combos, one-lap run, and that the realistic mode is unchanged. |
+| `tests/arcade.test.js` | Arcade rules: too slow = off the rail, balance needed, losing the handle in a corner on either side and the advice before it, jump heights, 180/360, combos, one-lap run, and that the realistic mode is unchanged. |
 | `tests/copenhagen_cable_park_sim_validation.js` | Headless validation against the physics report (straight case, edge manoeuvre, time-step convergence, energy residual, pop, sensitivity, starts, release limit, corners, wind, tricks, rails). |
 | `analysis/` | CCP layout and obstacle analyses (source material). |
 | `docs/` | "Physics and Simulation of a Cable-Park Wakeboard Rider" report. |

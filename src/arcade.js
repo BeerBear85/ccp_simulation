@@ -6,21 +6,38 @@ const CCP_ARCADE = (() => {
   'use strict';
   const SCORE = {
     ollie: 100, air: 300, perMetre: 60,                                  // jump off the water / off a kicker or rail end, + height
-    spin: { 180: 250, 360: 700, 540: 1500, 720: 2600 }, grab: 250, switchLanding: 50,
+    spin: { 180: 250, 360: 700, 540: 1500, 720: 2600 }, switchLanding: 50,
+    grab: { 'Nose grab': 250, 'Tail grab': 250, Indy: 200, Melon: 250, Mute: 300, Stalefish: 350, Method: 400 },   // the behind-the-back ones pay more
     rail: 150, railPerSecond: 200, slide: 250, slidePerSecond: 250, ollieOn: 200, toTheEnd: 200,
     sketchy: 0.5,                                                        // share of a trick's points when landed crooked
     bankAfter: 0.8,                                                      // s on the water before the combo is banked: jump again sooner to keep it going
   };
+  const GRAB_NAMES = { 1: 'Nose', '-1': 'Tail', 2: 'Indy', 3: 'Melon', 4: 'Mute', 5: 'Stalefish', 6: 'Method' };
   const RUN = { respawnAfter: 1.5, afterLap: 12 };                       // s, m past the start line
+  // Warning before a wheel: from `from` m before it, when he is heading for more than `wide` m outside the cable there
+  // (more than `far`: he must also cut back, and is told from `early` m when he already is that far out)
+  // Inside of `inside` m the rope goes slack, he loses speed and it snaps tight; about 5–12 m outside is the smooth way round
+  const CORNER = { from: 18, early: 32, wide: 6, far: 10, inside: 0, outBy: 7 };
   const kmh = v => Math.round(v * 3.6);
 
+  /* Trick stick: x to the right, y forward (both −1 … 1), seen from behind the rider. The hand goes where the stick points: forward = nose,
+   * back = tail, sideways = the edge on that side. He is goofy, so the toe edge is on the left, or on the right when he rides switch.
+   * Returns a grab number (GRABS in physics.js), or 0 inside the dead zone. `now` is the grab held already: it is kept near a border. */
+  const STICK = { dead: 0.38, keep: 9, sectors: [[2, -62, 22], [4, 22, 62], [1, 62, 118], [6, 118, 157], [3, 157, 197], [5, 197, 242], [-1, 242, 298]] };   // grab, from°, to°: 0 = toes, 90 = nose, 180 = heels, 270 = tail
+  function grabFor(x, y, sw, now = 0) {
+    if (Math.hypot(x, y) < STICK.dead) return 0;
+    const a = Math.atan2(y, sw ? x : -x) * 180 / Math.PI, inside = ([, lo, hi], m) => { const c = (lo + hi) / 2, d = ((a - c) % 360 + 540) % 360 - 180; return Math.abs(d) <= (hi - lo) / 2 + m; };
+    const kept = STICK.sectors.find(s => s[0] === now); if (kept && inside(kept, STICK.keep)) return now;
+    return (STICK.sectors.find(s => inside(s, 0)) || STICK.sectors[0])[0];
+  }
+
   function createArcadeGame(sim, opts = {}) {
-    const game = { score: 0, combo: null, state: 'ride', falls: 0, rails: { hit: 0, made: 0, slow: 0, balance: 0 }, best: null, tricks: 0, progress: 0,
+    const game = { score: 0, combo: null, state: 'ride', falls: 0, handle: 0, rails: { hit: 0, made: 0, slow: 0, balance: 0 }, best: null, tricks: 0, progress: 0,
       onMessage: opts.onMessage || (() => {}), onEnd: opts.onEnd || (() => {}) };
     let tFall = null, tWater = 0;
     const say = (kind, title, sub = '') => game.onMessage({ kind, title, sub, t: sim.t });
     game.reset = () => {
-      Object.assign(game, { score: 0, combo: null, state: 'ride', falls: 0, rails: { hit: 0, made: 0, slow: 0, balance: 0 }, best: null, tricks: 0, progress: 0 });
+      Object.assign(game, { score: 0, combo: null, state: 'ride', falls: 0, handle: 0, rails: { hit: 0, made: 0, slow: 0, balance: 0 }, best: null, tricks: 0, progress: 0 });
       tFall = null; tWater = 0; sim.events.length = 0;
     };
     function add(name, points) {
@@ -45,7 +62,7 @@ const CCP_ARCADE = (() => {
         if (e.dur < 0.3 || (!jump && !e.deg && !e.grabs.length)) return;                  // chop and small bumps are no tricks
         let pts = (fromAir ? SCORE.air : SCORE.ollie) + SCORE.perMetre * Math.max(0, e.h), parts = [];
         if (e.deg) { pts += SCORE.spin[Math.min(720, e.deg)] || 0; parts.push(String(e.deg)); }
-        for (const g of e.grabs) { pts += SCORE.grab; parts.push(g); }
+        for (const g of e.grabs) { pts += SCORE.grab[g] || 0; parts.push(g); }
         if (e.onFeature && !e.deg && !e.grabs.length) return;                             // the ollie onto a rail is paid by the rail
         const name = parts.join(' ') || (fromAir ? 'Big air' : ob ? 'Ollie out' : 'Ollie');
         if (!e.clean) pts *= SCORE.sketchy;
@@ -64,7 +81,11 @@ const CCP_ARCADE = (() => {
         const p = add(name, SCORE.rail + SCORE.railPerSecond * e.dur + (slid ? SCORE.slide + SCORE.slidePerSecond * e.slideT : 0) + (e.popped ? SCORE.ollieOn : 0) + (made ? SCORE.toTheEnd : 0));
         say('trick', (e.popped ? 'Ollie to ' : '') + name, `+${p}`);
       },
-      fall(e) { const lost = drop(); game.falls++; tFall = sim.t; say('fall', 'Wipeout', e.why + (lost ? ` · −${lost.toLocaleString('en')}` : '')); },
+      fall(e) {
+        const lost = drop(), pulled = e.kind === 'grip' || e.kind === 'lean', wheel = pulled && e.corner < 12 && e.corner > -24; game.falls++; tFall = sim.t; if (pulled) game.handle++;
+        say(pulled ? 'pulled' : 'fall', e.kind === 'grip' ? 'Lost the handle' : e.kind === 'lean' ? 'Pulled over' : 'Wipeout',
+          (pulled ? e.inside ? 'Too far inside: the rope went slack, you lost speed, and it snapped tight. Go out ▶ before the wheel.' : e.snapped ? 'The rope was slack, then it snapped tight. Do not cut out on a slack rope.' : wheel ? 'You were too far out in the corner. Let go of ▶ before the wheel.' : 'The rope pulled too hard. Ease off before the grip runs out.' : e.why) + (lost ? ` · −${lost.toLocaleString('en')}` : ''));
+      },
     };
     // Call after every sim.step() (or a few steps); dt = simulated seconds since the last call
     game.tick = dt => {
@@ -75,6 +96,22 @@ const CCP_ARCADE = (() => {
       if (game.combo) { tWater = riding ? tWater + dt : 0; if (tWater > SCORE.bankAfter) { bank(); tWater = 0; } }
       const L = sim.path.length; game.progress = Math.min(1, sim.carrier.s / (L + RUN.afterLap));
       if (sim.carrier.s > L + RUN.afterLap && !game.combo && riding) { game.state = 'over'; game.onEnd(game); }
+    };
+    // What to do about the line right now: '' or a short instruction. The wheels all turn left, so the outside is to the right.
+    game.lineHint = () => {
+      if (!sim.arcade || !sim.line.attached || sim.jump || sim._onRail) return '';
+      const C = sim.carrier, R = sim.rider, d = sim.cornerDist(), side = (R.x - C.x) * C.ty - (R.y - C.y) * C.tx;
+      if (d > 1 && d < (side > CORNER.far ? CORNER.early : CORNER.from)) {
+        const wide = side + (R.vx * C.ty - R.vy * C.tx) * d / sim.cableSpeed;   // m outside the cable, when the carrier is at the wheel
+        if (wide > CORNER.wide && sim.steerIn > 0) return 'Corner: let go of ▶';
+        if (wide > CORNER.far) return 'Corner: cut back ◀';
+      }
+      if (d > CORNER.outBy && d < 28) {                                      // closer than outBy it is too late to get out
+        const wide = side + (R.vx * C.ty - R.vy * C.tx) * d / sim.cableSpeed;
+        if (wide < CORNER.inside) return sim.steerIn < 0 ? 'Corner: let go of ◀' : 'Corner: cut out ▶';
+      }
+      if (sim.steerIn > 0 && (d <= 1 && d > -20 && sim.line.F < 50 || sim.t - sim._snap.t < sim.arcade.SNAP_FOR)) return 'Slack rope: let go of ▶';
+      return sim.line.F > sim.arcade.GRIP_N ? sim.steerIn ? `Let go of ${sim.steerIn > 0 ? '▶' : '◀'}` : 'Hold on' : '';
     };
     // The feature the rider is heading for: { ob, dist (m to its start), need (m/s, rails only), ok }
     game.next = () => {
@@ -97,9 +134,9 @@ const CCP_ARCADE = (() => {
   /* ---------- Browser part ---------- */
   function setupUI({ view, sim, onRestart, onPause, onMenu }) {
     const $ = id => document.getElementById(id), root = $('arcade');
-    const el = Object.fromEntries(['arcScore', 'arcCombo', 'arcLap', 'arcSpeed', 'arcSpeedV', 'arcNext', 'arcNeed', 'arcNeedMark', 'arcFill', 'arcMsg', 'arcBal', 'arcNeedle', 'arcPull', 'arcCard', 'arcCardTitle', 'arcCardBody',
+    const el = Object.fromEntries(['arcScore', 'arcCombo', 'arcLap', 'arcSpeed', 'arcSpeedV', 'arcNext', 'arcNeed', 'arcNeedMark', 'arcFill', 'arcMsg', 'arcBal', 'arcNeedle', 'arcPull', 'arcGrip', 'arcGripFill', 'arcGripText', 'arcStick', 'arcKnob', 'arcStickName', 'arcCard', 'arcCardTitle', 'arcCardBody',
       'arcAgain', 'arcResume', 'arcToMenu', 'arcPause', 'arcTip'].map(k => [k, $(k)]));
-    let msgT = 0, best = 0;
+    let msgT = 0, best = 0, wasStrained = false;
     try { best = +localStorage.getItem('ccpArcadeBest') || 0; } catch (e) {}
     const input = { left: 0, right: 0, jump: 0 };
     const ui = { active: false, input };
@@ -108,13 +145,14 @@ const CCP_ARCADE = (() => {
         el.arcMsg.className = 'arc-msg on ' + m.kind; el.arcMsg.replaceChildren();
         const b = document.createElement('b'); b.textContent = m.title; el.arcMsg.append(b);
         if (m.sub) { const s = document.createElement('span'); s.textContent = m.sub; el.arcMsg.append(s); }
-        msgT = performance.now() + (m.kind === 'slow' ? 4200 : m.kind === 'fall' ? 1700 : 1500);
-        if (m.kind === 'slow' || m.kind === 'fall' || m.kind === 'slip') navigator.vibrate?.(60);
+        msgT = performance.now() + (m.kind === 'slow' ? 4200 : m.kind === 'pulled' ? 3400 : m.kind === 'fall' ? 1700 : 1500);
+        if (['slow', 'fall', 'slip', 'pulled'].includes(m.kind)) navigator.vibrate?.(60);
       },
       onEnd(g) {
         const record = g.score > best; if (record) { best = g.score; try { localStorage.setItem('ccpArcadeBest', String(best)); } catch (e) {} }
         const r = g.rails, rows = [['Best', best.toLocaleString('en')], ['Best combo', g.best ? `${g.best.names} · ${g.best.total.toLocaleString('en')}` : '–'], ['Rails made', `${r.made} of ${r.hit}`], ['Wipeouts', g.falls]];
-        const tip = r.slow ? `Speed cost you ${r.slow} rail${r.slow > 1 ? 's' : ''}. Cut out late and hard, and hit the rail while you are still fast.`
+        const tip = g.handle > r.slow ? `The rope took you ${g.handle} time${g.handle > 1 ? 's' : ''}. Go out a little before each wheel, and let go of ▶ a second before the trolley is there.`
+          : r.slow ? `Speed cost you ${r.slow} rail${r.slow > 1 ? 's' : ''}. Cut out late and hard, and hit the rail while you are still fast.`
           : r.balance ? 'Balance: small taps against the tilt, before the needle is far out.' : !r.hit ? 'Next run: aim for a rail. The arrow shows the one ahead.' : 'Jump again within a second of landing to keep a combo going.';
         card(record ? 'New best!' : 'Lap done', g.score, rows, tip, false);
         onPause(true);
@@ -129,18 +167,31 @@ const CCP_ARCADE = (() => {
       el.arcResume.hidden = !paused; el.arcCard.hidden = false; (paused ? el.arcResume : el.arcAgain).focus({ preventScroll: true });
     }
     ui.paused = () => !el.arcCard.hidden;
-    ui.pause = () => { if (ui.paused()) return; card('Paused', null, [], matchMedia('(pointer: coarse)').matches ? 'Water: ◀ ▶ cut across. Air: ◀ ▶ spin, TRICK grabs. Rail: ◀ ▶ balance, TRICK boardslide.'
-      : '← → cut, spin and balance · Space hold and release to jump · W / S grab, or boardslide on a rail · R restart', true); onPause(true); };
+    ui.pause = () => { if (ui.paused()) return; card('Paused', null, [], matchMedia('(pointer: coarse)').matches ? 'Water: ◀ ▶ cut across. Air: ◀ ▶ spin, stick grabs: forward nose, back tail, sideways the edge on that side. Rail: ◀ ▶ balance, stick sideways for a boardslide.'
+      : '← → cut, spin and balance · Space hold and release to jump · W nose, S tail, Z indy, X melon, C mute, V stalefish, B method · on a rail: boardslide · R restart', true); onPause(true); };
     ui.resume = () => { el.arcCard.hidden = true; onPause(false); view.focus?.({ preventScroll: true }); };
     ui.restart = () => { el.arcCard.hidden = true; onRestart(); game.reset(); clearInput(); msgT = 0; onPause(false); view.focus?.({ preventScroll: true }); };
     el.arcPause.onclick = () => ui.paused() ? ui.resume() : ui.pause();
     el.arcResume.onclick = ui.resume; el.arcAgain.onclick = ui.restart; el.arcToMenu.onclick = () => { el.arcCard.hidden = true; onMenu(); };
 
     /* Input: keyboard, touch and gamepad write to the same few fields */
-    function clearInput() { input.left = input.right = input.jump = 0; sim.steerIn = 0; sim.jumpIn = false; sim.spinIn = 0; sim.grabIn = 0; for (const b of root.querySelectorAll('.held')) b.classList.remove('held'); }
+    function clearInput() { input.left = input.right = input.jump = 0; sim.steerIn = 0; sim.jumpIn = false; sim.spinIn = 0; sim.grabIn = 0; stick.up(); for (const b of root.querySelectorAll('.held')) b.classList.remove('held'); }
     ui.clearInput = clearInput;
-    const trick = (grab, down) => { if (down && sim._onRail) { sim.toggleSlide(grab); return; } sim.grabIn = down ? grab : 0; };
-    const KEYS = { arrowleft: ['left'], a: ['left'], arrowright: ['right'], d: ['right'], ' ': ['jump'], arrowup: ['jump'], w: ['trick', 1], s: ['trick', -1], arrowdown: ['trick', -1], q: ['spin', 1], e: ['spin', -1] };
+    const trick = (grab, down) => { if (down && sim._onRail) { sim.toggleSlide(grab === -1 ? -1 : 1); return; } sim.grabIn = down ? grab : 0; };
+    // Stick (touch, or the right stick of a gamepad). Air: hold = grab. Rail: a flick to the side = boardslide that way, any other flick = straight again
+    const stick = {
+      on: false, grab: 0, used: false,                                       // used: this push went to a rail; back to the middle first
+      move(x, y) {
+        const r = Math.hypot(x, y), k = r > 1 ? 1 / r : 1; stick.on = true; el.arcKnob.style.transform = `translate(${(x * k * 90).toFixed(0)}%, ${(-y * k * 90).toFixed(0)}%)`;
+        if (r < STICK.dead) { stick.grab = 0; stick.used = false; sim.grabIn = 0; return; }
+        if (sim._onRail) { if (!stick.used) { const side = Math.abs(x) > Math.abs(y) ? -Math.sign(x) : 0; if (sim._slide ? side !== sim._slide : side) sim.toggleSlide(side); } stick.used = true; stick.grab = 0; sim.grabIn = 0; return; }
+        if (stick.used) return;
+        const g = grabFor(x, y, sim.switchStance, stick.grab); if (g !== stick.grab) { stick.grab = g; navigator.vibrate?.(12); } sim.grabIn = g;
+      },
+      up() { if (stick.on) sim.grabIn = 0; stick.on = stick.used = false; stick.grab = 0; el.arcKnob.style.transform = ''; },
+    };
+    ui.stick = stick;
+    const KEYS = { arrowleft: ['left'], a: ['left'], arrowright: ['right'], d: ['right'], ' ': ['jump'], arrowup: ['jump'], w: ['trick', 1], s: ['trick', -1], arrowdown: ['trick', -1], z: ['trick', 2], x: ['trick', 3], c: ['trick', 4], v: ['trick', 5], b: ['trick', 6], q: ['spin', 1], e: ['spin', -1] };
     function act(name, arg, down) {
       if (name === 'trick') trick(arg, down);
       else if (name === 'spin') { if (down && sim._onRail) sim.toggleSlide(arg); sim.spinIn = down ? arg : 0; }
@@ -159,6 +210,11 @@ const CCP_ARCADE = (() => {
       for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, () => { if (b.classList.contains('held')) set(false); });
       b.addEventListener('contextmenu', e => e.preventDefault());
     }
+    { const s = el.arcStick, at = e => { const r = s.getBoundingClientRect(), h = r.width / 2; stick.move((e.clientX - r.left - h) / (0.72 * h), -(e.clientY - r.top - h) / (0.72 * h)); }; let id = null;
+      s.addEventListener('pointerdown', e => { e.preventDefault(); if (id !== null) return; id = e.pointerId; try { s.setPointerCapture(id); } catch (x) {} s.classList.add('held'); at(e); });
+      s.addEventListener('pointermove', e => { if (e.pointerId === id) at(e); });
+      for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) s.addEventListener(ev, e => { if (e.pointerId === id) { id = null; s.classList.remove('held'); stick.up(); } });
+      s.addEventListener('contextmenu', e => e.preventDefault()); }
     let padWas = {};
     function gamepad() {
       let p = null; try { p = [...navigator.getGamepads()].find(Boolean); } catch (e) { return 0; } if (!p) return 0;   // blocked in some embedded frames
@@ -167,11 +223,21 @@ const CCP_ARCADE = (() => {
       if (ui.paused()) return 0;
       edge('jump', btn(0), d => act('jump', 0, d)); edge('nose', btn(3), d => trick(1, d)); edge('tail', btn(2), d => trick(-1, d));
       edge('sl', btn(4), d => act('spin', 1, d)); edge('sr', btn(5), d => act('spin', -1, d));
+      const gx = p.axes[2] || 0, gy = -(p.axes[3] || 0); if (Math.hypot(gx, gy) > 0.3) { padWas.stick = true; stick.move(gx, gy); } else if (padWas.stick) { padWas.stick = false; stick.up(); }
       const x = (btn(15) ? 1 : 0) - (btn(14) ? 1 : 0) || p.axes[0] || 0; return Math.abs(x) > 0.25 ? x : 0;
     }
-    ui.applyInput = () => { const g = gamepad(); sim.steerIn = Math.max(-1, Math.min(1, input.right - input.left + g)); sim.jumpIn = !!input.jump; };
+    // One thumb has to leave ◀ to reach the stick: a spin that was going when the grab began goes on until the stick is let go
+    let spun = { dir: 0, t: -9 }, carry = 0;
+    ui.applyInput = () => {
+      const g = gamepad(); let steer = Math.max(-1, Math.min(1, input.right - input.left + g));
+      if (!sim.jump || !stick.grab) carry = 0;
+      if (steer) { spun = { dir: Math.sign(steer), t: sim.t }; carry = 0; }
+      else if (sim.jump && stick.grab) { if (!carry && spun.t > sim.jump.t0 && sim.t - spun.t < 0.35) carry = spun.dir; steer = carry; }
+      sim.steerIn = steer; sim.jumpIn = !!input.jump;
+    };
 
     /* Per frame: `project` turns a world point above the rider into view pixels */
+    const coarse = matchMedia('(pointer: coarse)');
     const set = (node, text) => { if (node.textContent !== text) node.textContent = text; };
     ui.render = project => {
       const c = game.combo, V = Math.hypot(sim.rider.vx, sim.rider.vy) * 3.6, now = performance.now();
@@ -186,6 +252,10 @@ const CCP_ARCADE = (() => {
       el.arcSpeed.className = 'arc-speed' + (need === null ? '' : ok ? ' ok' : ' slow');
       set(el.arcNext, S ? S.name : n ? `${n.ob.name} · ${n.dist.toFixed(0)} m` : '');
       set(el.arcNeed, need === null ? (n ? 'Kicker: hold jump, release at the lip' : '') : `${ok ? '✓ fast enough' : '✕ too slow'} · needs ${kmh(need)}`);
+      // Trick stick: what each direction does now, and what is held
+      const rail = sim._onRail, sw = sim.switchStance;
+      if (coarse.matches) { const [t, b, l, r] = el.arcStick.querySelectorAll('b'); set(t, rail ? '' : 'NOSE'); set(b, rail ? '' : 'TAIL'); set(l, rail ? 'SLIDE' : sw ? 'MELON' : 'INDY'); set(r, rail ? 'SLIDE' : sw ? 'INDY' : 'MELON');
+        set(el.arcStickName, stick.grab ? GRAB_NAMES[stick.grab] : ''); }
       // Balance meter over the rider while on a rail
       const onRail = sim._onRail; el.arcBal.hidden = !onRail;
       if (onRail) {
@@ -193,6 +263,15 @@ const CCP_ARCADE = (() => {
         el.arcNeedle.style.transform = `rotate(${(sim.bal * 62).toFixed(1)}deg)`; el.arcBal.classList.toggle('danger', Math.abs(sim.bal) > 0.6);
         const pull = sim._pullN || 0; set(el.arcPull, Math.abs(pull) > 0.25 ? (pull < 0 ? '◀ rope pulls' : 'rope pulls ▶') : '');
       }
+      // Grip: drains while the rope pulls too hard. Shown with the warning before a corner, and until it has recovered
+      const hint = ui.paused() ? '' : game.lineHint(), grip = sim.grip, strained = sim.line.attached && !onRail && (grip < 0.995 || sim.line.F > sim.arcade?.GRIP_N);
+      el.arcGrip.hidden = !(strained || hint);
+      if (!el.arcGrip.hidden) {
+        const p = project(); el.arcGrip.style.transform = `translate(${p.x.toFixed(0)}px, ${p.y.toFixed(0)}px) translate(-50%, -100%)`;
+        el.arcGripFill.style.width = (grip * 100).toFixed(0) + '%'; el.arcGrip.classList.toggle('danger', grip < 0.6); set(el.arcGripText, hint);
+        if (strained && !wasStrained) navigator.vibrate?.(40);
+      }
+      wasStrained = strained;
       if (msgT && (now > msgT || (onRail && now > msgT - 900))) { msgT = 0; el.arcMsg.classList.remove('on'); }
       el.arcTip.hidden = !(sim.t < 9 && !game.tricks && !ui.paused());
     };
@@ -201,6 +280,6 @@ const CCP_ARCADE = (() => {
     document.addEventListener('visibilitychange', () => { if (document.hidden && ui.active && !ui.paused()) ui.pause(); });
     return ui;
   }
-  return { SCORE, RUN, createArcadeGame, setupUI };
+  return { SCORE, RUN, STICK, grabFor, createArcadeGame, setupUI };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = CCP_ARCADE;

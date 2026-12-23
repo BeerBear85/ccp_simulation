@@ -54,8 +54,17 @@ const base = process.env.CCP_BASE_URL || 'http://127.0.0.1:8765', vendor = proce
   await until(page, 's.steerIn === 1 && s.jumpIn'); await press('jump', 'pointerup', 2); await until(page, '!s.jumpIn && s.steerIn === 1 && s.jump'); await press('right', 'pointerup', 1);
   await until(page, 's.steerIn === 0');
   const fit = await page.evaluate(() => { const box = q => document.querySelector(q).getBoundingClientRect(); const w = innerWidth, h = innerHeight;
-    return ['.arc-pads .jump', '.arc-pads .trick', '[data-act="left"]', '[data-act="right"]', '#arcPause', '#arcSpeed'].map(q => { const r = box(q); return { q, ok: r.left >= 0 && r.top >= 0 && r.right <= w && r.bottom <= h && r.height >= 44 }; }).filter(x => !x.ok); });
+    return ['.arc-pads .jump', '#arcStick', '[data-act="left"]', '[data-act="right"]', '#arcPause', '#arcSpeed'].map(q => { const r = box(q); return { q, ok: r.left >= 0 && r.top >= 0 && r.right <= w && r.bottom <= h && r.height >= 44 }; }).filter(x => !x.ok); });
   assert.deepEqual(fit, [], 'controls fit the screen');
+  const layout = () => page.evaluate(() => { const b = q => document.querySelector(q).getBoundingClientRect(), all = ['[data-act="left"]', '#arcStick', '.arc-pads .jump', '[data-act="right"]'].map(b), mid = r => [(r.left + r.right) / 2, (r.top + r.bottom) / 2, r.width / 2];
+    let gap = 1e9; for (let i = 0; i < 4; i++) for (let j = 0; j < i; j++) { const [x, y, r] = mid(all[i]), [u, v, q] = mid(all[j]); gap = Math.min(gap, Math.hypot(x - u, y - v) - r - q); }
+    return { gap, left: all[0].left, right: innerWidth - all[3].right, inside: all.every(r => r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight) }; });
+  for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }, { width: 844, height: 390 }]) { await page.setViewportSize(size); const l = await layout(); assert.ok(l.inside && l.gap > 6 && l.left < 20 && l.right < 20, `${size.width}: ${JSON.stringify(l)}`); }
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Trick stick: jump, push it, and read the grab; the spin goes on while the thumb is on the stick
+  const stick = (type, x, y) => page.evaluate(([type, x, y]) => { const s = document.querySelector('#arcStick'), r = s.getBoundingClientRect(); s.dispatchEvent(new PointerEvent(type, { pointerId: 9, pointerType: 'touch', bubbles: true, clientX: r.left + r.width * (0.5 + 0.4 * x), clientY: r.top + r.height * (0.5 - 0.4 * y) })); }, [type, x, y]);
+  await stick('pointerdown', 0, -1); await until(page, 's.grabIn === -1'); await stick('pointermove', 0, 1); await until(page, 's.grabIn === 1'); await stick('pointermove', 0.8, 0.02); await until(page, 's.grabIn === (s.switchStance ? 2 : 3)');
+  await stick('pointermove', 0, 0); await until(page, 's.grabIn === 0'); await stick('pointermove', 0, -1); await until(page, 's.grabIn === -1'); await stick('pointerup', 0, -1); await until(page, 's.grabIn === 0');
   await browser.close();
   assert.deepEqual(errors, []);
   console.log('PASS: arcade start, keyboard, touch, pause, result card and return to the realistic simulator.');

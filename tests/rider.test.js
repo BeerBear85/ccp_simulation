@@ -36,6 +36,18 @@ test('grabs: the hand holds the right end of the board, the other keeps the hand
   }
 });
 
+test('all seven grabs: the right hand on the right place of the board, in both stances', { skip }, () => {
+  assert.deepEqual(Object.keys(RIDER.GRAB).sort(), Object.keys(require('../src/physics.js').GRABS).sort());
+  for (const sw of [false, true]) for (const [type, g] of Object.entries(RIDER.GRAB)) {
+    const dir = sw ? 1 : -1, st = { sw, air: true, z: 1.2, vz: 1.5, rope: V(0.92 * dir, 0.38, 0.1), travel: V(dir, 0, 0), grab: { type: +type, reach: 1 }, popped: 0 }, o = run(newPose(), 0, 1.2, st); finite(o);
+    const s = g.hand * dir, S = s > 0 ? 'L' : 'R', T = s > 0 ? 'R' : 'L', palm = o.bones['hand' + S].p.clone().add(V(...data.H.bind.handY).multiply(V(s, 1, 1)).multiplyScalar(0.09).applyQuaternion(o.bones['hand' + S].q));
+    assert.ok(palm.distanceTo(o.info.gripPt) < 0.05, `${type} ${sw}: ${palm.distanceTo(o.info.gripPt).toFixed(3)} m from the board`);
+    assert.ok(o.info['on' + T] > 0.95 && o.info['on' + S] < 0.05, 'the other hand keeps the handle'); assert.ok(o.info['miss' + T] < 0.03, `handle ${o.info['miss' + T].toFixed(3)}`);
+    assert.ok(o.info.footL < 0.02 && o.info.footR < 0.02, 'feet in the boots'); for (const k of [o.info.kneeL, o.info.kneeR]) assert.ok(k < 140, `${type} knee ${k.toFixed(0)}`);
+    const at = o.info.gripPt.clone().sub(o.board.p).applyQuaternion(o.board.q.clone().invert()); assert.equal(Math.sign(at.z), type === '1' || type === '-1' ? 1 : Math.sign(g.out[1]), 'toe or heel edge'); assert.ok(at.x * dir * g.hand > 0, 'towards the hand that grabs');
+  }
+});
+
 test('a full spin passes the handle behind his back from hand to hand, without a jump', { skip }, () => {
   for (const dir of [1, -1]) {
     const pose = newPose(), w = 6.3 * dir; let last = null, worst = 0, onlyL = false, onlyR = false, held = true, behind = false;
